@@ -1,6 +1,7 @@
 # Bucket Tree — Product Requirements
 
-Version 1 · 2026-08-18
+PRD revision 1 · 2026-08-18. This is the revision of this document, not the
+version of the board format; the format version is `version` in §8.1.
 
 ---
 
@@ -112,9 +113,9 @@ shout.
 collapse state per panel; the interface shares it across canvases. When
 the policy changes, the mechanism does not.
 
-**Never assume a thing is singular.** One canvas became two; one camera
-became one per canvas. Singletons do not announce their own
-obsolescence.
+**Never assume a thing is singular.** A board can show two canvases, so a
+camera belongs to a canvas, not to the board. Singletons do not announce
+their own obsolescence.
 
 ---
 
@@ -157,8 +158,8 @@ obsolescence.
 - **A general CRDT library.** Live typing in one field uses a small
   in-house text sequence merge, for `title` and `body` only; structure keeps
   the merge in §10. Of the libraries surveyed, only Loro supports
-  moving a subtree, and it is 1.51 MB gzipped against a 65 KB
-  application, with a binary durable format that would cost the readable
+  moving a subtree, and it is 1.51 MB gzipped, many times the size of the
+  whole application, with a binary durable format that would cost the readable
   JSON export. Naming it matters: the measurement is re-runnable and the
   number will change. The in-house text merge has its own budget (§10,
   *Live co-editing*), and its per-character data never reaches the stored
@@ -170,8 +171,10 @@ obsolescence.
 - **A build step.** No bundler, no transpiler, no framework. ES modules
   run natively.
 - **Rich text.** Bodies are plain text with newlines preserved.
-- **A migration framework.** Legacy input spellings are accepted;
-  storage versioning is a stamp and a guard, not a chain of transforms.
+- **A migration framework.** There are no earlier boards. The board
+  format starts at `version: 1`, and the loader reads that version only
+  (§9.6, *A board saved by a different version*). Storage versioning is
+  a stamp and a guard, not a chain of transforms.
 
 ---
 
@@ -225,7 +228,7 @@ implementor may ignore entirely.
 | platform | status |
 | -------- | ------ |
 | Chrome, desktop — Windows, Linux, macOS | supported; reference platform for `navigator.locks` and `BroadcastChannel` |
-| Firefox, desktop — Windows, Linux, macOS | supported; Web Locks and pointer capture verified separately |
+| Firefox, desktop — Windows, Linux, macOS | supported; Web Locks and pointer capture are tested on it separately |
 | Safari, mobile browsers | not supported: not tested, not designed for |
 
 Serving is over HTTP or HTTPS; GitHub Pages is the reference deployment.
@@ -247,14 +250,14 @@ design costs against a known platform ceiling. Adding a platform changes
 the table. Exceeding a number is a signal to revisit the design or the
 platform choice, not a failure of the product.
 
-| what | ceiling | current cost | measured |
+| what | ceiling | expected cost | measured |
 | ---- | ------- | ------------ | -------- |
 | GitHub prefill URL | ~6 KB encoded | 8 buckets 2.5 KB · 50 buckets 17 KB raw, 2.5 KB gzipped · 200 buckets 6.8 KB gzipped | yes: 302 at 6 KB, 502 at 8 KB, 414 at 12 KB |
 | Share link fragment | browser and chat-client dependent | same encoding | no |
 | `localStorage` per origin | ~5 MB, browser-documented | one board of a few hundred buckets, tens of KB | no, not with merge metadata |
-| Application payload | none imposed | ~65 KB across three files | incidentally |
+| Application payload | none imposed | not measured | **no — measure on every build** |
 | Merge metadata overhead | — | unknown; metadata is never omitted | **no — measure before the format ships** |
-| Live layer: session, presence and text merge | budget 10 KB gzipped, of which the text merge 4 KB | not built | **no — measure as part of the application payload** |
+| Live layer: session, presence and text merge | budget 10 KB gzipped, of which the text merge 4 KB | not measured | **no — measure as part of the application payload** |
 
 Every expectation has a surface. The save panel shows a live meter per
 option and disables a row with a stated reason when a board outgrows it.
@@ -281,7 +284,7 @@ Re-run when a platform is added, or when a host changes.
    1. in a fresh profile, write 1 MB blocks until setItem throws
    2. record the total and the exact error name. Chrome throws
       QuotaExceededError; older engines throw
-      NS_ERROR_DOM_QUOTA_REACHED with legacy code 22. Both branches
+      NS_ERROR_DOM_QUOTA_REACHED with numeric code 22. Both branches
       must be handled.
 
  D · MERGE METADATA OVERHEAD
@@ -347,7 +350,7 @@ named **roots**.
 
 ```jsonc
 {
-  "version": 5,
+  "version": 1,
   "roots": {
     "main-board-content": { /* node */ },
     "trash":              { /* node */ },
@@ -364,7 +367,7 @@ named **roots**.
 **`replicaId` is not in the board document.** It belongs to the browser,
 not to the board, and is stored once per browser under
 `buckettree.replica`. A loader ignores a `replicaId` in any document it
-reads. The rejected alternative kept it in the board, as v4 did: then a
+reads. The rejected alternative kept it in the board: then a
 copy of the board, a file opened in another browser or a duplicated
 board, carried the same `replicaId`, and two browsers writing under one id
 break "one replicaId, one writer", which every stamp rule in §10 assumes.
@@ -477,10 +480,10 @@ renders a live chip that offers to restore it.
 ### 8.3 · What roots change
 
 - **`resolve(id)` returns `{node, parent, root}`.** `root` is the root
-  key. `'root'`, `0` and `null` all continue to mean the primary root.
+  key. `'root'`, `0` and `null` all mean the primary root.
   Prefix and tail matching search every root; an ambiguous prefix
   across roots throws the same ambiguity error it throws within one.
-- **`validate()` gains one error class:** the same id appearing in two
+- **`validate()` has its own error class** for the same id appearing in two
   roots. Distinct from the within-tree duplicate, because the fix
   differs — one is a corrupt import, the other a failed restore.
 - **Undo moves a bucket between roots; it never copies one back.** Undo
@@ -672,7 +675,7 @@ already the instruction. `render: null` reads as a top-level clear
 rather than an exception, since a falsy value for a key that is present
 deletes it.
 
-Replacement was the old behaviour, and with five render fields it is a
+The rejected alternative was replacement. With five render fields it is a
 data-loss path: changing a colour would delete the layout, the text
 state, the subtree tint and the restore position, with `validate()`
 returning success. It also disagreed with `setLayout`, which merges —
@@ -768,14 +771,14 @@ root carries the field and can never be given a value in it.
 ```jsonc
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://dgxsparklabs.github.io/bucket-tree/schema/v5.json",
+  "$id": "https://dgxsparklabs.github.io/bucket-tree/schema/v1.json",
   "title": "Bucket Tree board",
   "type": "object",
   "required": ["version","roots","palettes",
                "activePalette","tags","meta","deleted"],
   "additionalProperties": false,
   "properties": {
-    "version":       { "const": 5 },
+    "version":       { "const": 1 },
     "roots": {
       "type": "object",
       "required": ["main-board-content","trash","archive"],
@@ -977,15 +980,6 @@ the board.** The board schema keeps them in `$defs` because the view
 document (§8.1) and the workspace layout use them; the board document
 validates without them.
 
-**A v4 document is read, then written as v5.** v4 kept `ui` and
-`replicaId` in the board, so it fails the v5 schema as it stands. The
-loader moves a v4 `ui` into this browser's view document for that board
-(its `layout`, if present, becomes the board's layout override), drops
-`replicaId`, adds an empty `deleted` list and stamps the palettes, tags and
-`activePalette` as a document written before metadata existed (§10,
-MERGE-FIELD). Only then is the document validated. A loader that
-validated first would refuse every board saved before this version.
-
 `filter` and `activePalette` are deliberately single. One query object
 rendered by all of a person's views is the design, and it is that
 person's: the filter is view state, so each viewer has their own.
@@ -1061,7 +1055,7 @@ that nobody later "fixes" it into a root it is not.
 
 #### The Outline panel owns the legend and the filter bar
 
-What earlier drafts called "the sidebar" is the Outline panel, and there
+There is no separate sidebar: the Outline panel is that place, and there
 is no second concept. It stacks three things in a fixed order, and that
 order is the design:
 
@@ -1697,8 +1691,8 @@ before it is needed.
 
 #### The Trash, Archive and Checkpoints panels
 
-These three were named in the panel roster before they were designed, so
-they are specified here rather than left as entries in a picker.
+These three are in the panel roster, so they are specified here rather
+than left as entries in a picker.
 
 **Trash and Archive are the Outline renderer bound to one root.** They
 are the same rows, the same chevrons, the same drag behaviour — which is
@@ -2527,9 +2521,9 @@ index either; the switcher asks the tab that holds the lock.
 **The workspace key holds what is not a board**: the tag library, the
 palette library and which palette is active, the layout tree and any
 named layouts, the key bindings, and the name you show in a live session
-(`presenceName`). It had no key of its own, which
-would have forced each of those into one board and made the others
-inherit or lose them.
+(`presenceName`). It has a key of its own because otherwise each of
+those would be forced into one board, and the other boards would inherit
+or lose them.
 
 ```
  buckettree.workspace  { tags, palettes, activePalette,
@@ -2723,7 +2717,7 @@ never discarded: the write failed, the document did not.
 
 Both error spellings are handled. Modern engines throw
 `QuotaExceededError`; older ones throw `NS_ERROR_DOM_QUOTA_REACHED` with
-legacy code 22. Neither is assumed.
+numeric code 22. Neither is assumed.
 
 **The trigger is a thrown write, not a threshold.** Usage can sit at 40%
 and still fail on one large write, so `navigator.storage.estimate()`
@@ -2773,9 +2767,9 @@ gains rows as things to reclaim appear, and it is never a dead button.
 
 ```
  ┌──────────────────────────────────────────────────────────┐
- │ This board was saved by a different version of the app   │
- │ (v4, this is v5).                                        │
- │  [ Download it ]   [ Open it anyway ]   [ Start fresh ]  │
+ │ This board is from a newer version of the app (format 2, │
+ │ this app reads format 1). You can look and download, not │
+ │ edit.                     [ Download it ]   [ Close ]    │
  └──────────────────────────────────────────────────────────┘
 ```
 
@@ -2784,14 +2778,17 @@ touches it** — the loader normalises the version on the way in, so by
 the time it returns the incoming value is gone. The version exists as
 one exported constant rather than being written in three places.
 
-*Download it* yields the stored bytes untouched. *Open it anyway* is the
-default, because the legacy input aliases already exist and the v4 rule
-in §8.9 moves what v5 took out of the board, rather than dropping it.
-*Start fresh* seeds a new board and **does not delete the
-stored value**, which stays until the next write — the difference
-between a guard and a trap.
+**A board with a higher version opens read-only, and autosave is
+disarmed for it.** It has fields this build does not know. Validation
+would refuse it, and a write would drop those fields, which is the same
+failure as a failed read causing a write. *Download it* yields the stored
+bytes untouched. *Close* returns to the previous board. A version lower
+than 1 does not exist, so this build defines no route for one; a later
+version of the product defines how it reads this one. The rejected
+alternative, *Open it anyway* as an editable board, writes the board back
+without the fields it did not understand.
 
-The index carries its own version. Its blast radius is every board
+The index carries its own `version` (the index entry in §8.9). Its blast radius is every board
 rather than one, so a mismatch there rebuilds the index by scanning
 board keys rather than offering to discard anything.
 
@@ -2800,9 +2797,8 @@ board keys rather than offering to discard anything.
 ```
  JSON.parse throws            → corrupt
  parses, not an object        → corrupt
- an object with no version    → treat as v1, run the legacy aliases
- version 4                    → move ui and drop replicaId (§8.9),
-                                then validate as v5
+ an object with no version    → corrupt
+ a version higher than 1      → read-only (above)
  valid shape, fails validate  → structurally broken
 
  ┌──────────────────────────────────────────────────────────┐
@@ -2816,6 +2812,13 @@ board keys rather than offering to discard anything.
 application boots a demo, autosave fires half a second later, and a
 recoverable board is overwritten by the demo. Failing to read must never
 cause a write.
+
+*Start fresh* creates a new board with a new root uuid **under a new
+key**. The unreadable value stays under its own key until the user
+deletes it. The switcher lists it as *"Unreadable board"* with
+[ Copy the raw text ] and [ Delete ], and nothing writes to that key
+automatically. The raw text is the only copy of the user's work; a fresh
+board that reused the key would overwrite it half a second later.
 
 ### 9.7 · Saving and sharing
 
@@ -3035,7 +3038,7 @@ A board's title **is** its root node's title: renaming it in the
 switcher and editing the root are one field on two surfaces.
 
 **Deleting a board is the one delete that Trash cannot hold**, because
-Trash lives inside a board. Every other destructive action became
+Trash lives inside a board. Every other destructive action is
 reversible; this one cannot be, since the container of the undo stack is
 the thing being removed.
 
@@ -4169,8 +4172,7 @@ readable export, which is the reason §6 rejects a CRDT library.
 
 **The size budget.** The text merge is in-house because only two fields
 need it, and it must cost little: a budget of 4 KB gzipped for the text
-merge, and 10 KB gzipped for the whole live layer, against a 65 KB
-application (§7.2). Memory per character typed in a session is not
+merge, and 10 KB gzipped for the whole live layer (§7.2). Memory per character typed in a session is not
 measured yet. Going over the budget is a signal to revisit the design, as
 in §7.2.
 
