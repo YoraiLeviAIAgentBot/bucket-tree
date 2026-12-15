@@ -360,7 +360,10 @@ named **roots**.
   "activePalette": "…",
   "tags":     [ /* … each definition stamped */ ],
   "meta":     { "activePalette": [1755400000000, "019f8c-a3e1"] },
-  "deleted":  [ "019f…-e5" ]           // ids emptied from Trash, forever
+  "deleted":  [ { "id": "019f…-e5",    // emptied from Trash, forever
+                  "rank": { "counter": 4, "ts": 1755400050000,
+                            "replicaId": "019f8c-a3e1" } } ],
+  "rootsOmitted": [ "trash" ]       // only in an export that left a root out
 }
 ```
 
@@ -373,11 +376,15 @@ board, carried the same `replicaId`, and two browsers writing under one id
 break "one replicaId, one writer", which every stamp rule in §10 assumes.
 
 **`deleted` is how a hard delete survives a merge.** Emptying Trash
-removes the buckets and adds their ids to `deleted`. Every merge takes the
-union of both sides' lists and drops any bucket whose id is in it,
-wherever that bucket sits on either side (§10). Without the list, a copy
-made before the empty would bring every emptied bucket back on the next
-merge. The list only grows; its size lands on the share-link budget, as
+removes the buckets and adds one entry per removed bucket to `deleted`:
+its id, and the rank of the edge it held at that moment (§10,
+LATER-EDGE). Every merge takes the union of both sides' entries. It drops
+a named bucket only if, in the merged board, the bucket still sits in
+Trash on that edge or on a lower-ranked one (§10, *A deletion wins over
+what its emptier had seen*). Without the list, a copy made before the
+empty would bring every emptied bucket back on the next merge. With the
+rank, a bucket that someone moved out of Trash before they saw the empty
+is kept, because that move outranks the entry. The list only grows; its size lands on the share-link budget, as
 part of the merge metadata overhead that §7.2 says must be measured.
 
 View state (`ui`: selection, focus, camera, collapse, density, filter) is
@@ -505,7 +512,14 @@ renders a live chip that offers to restore it.
   deleted thing" are different intents. Matches from a non-primary root
   render with that root's glyph.
 - **Export chooses roots**, as checkboxes with live sizes in the save
-  panel, both off by default.
+  panel, Archive and Trash both off by default. A root that is left out
+  is still written as its node, with its uuid and no children, and its
+  key is listed in `rootsOmitted`. **An omitted root carries no
+  information**: a merge, a Replace and a checkpoint restore never read
+  its emptiness as "remove everything in it". The rejected alternative
+  left the root key out of the file. That loses the root's uuid, so a
+  board opened from the file would mint a second Trash, and the next
+  merge would see two.
 - **Cross-root drag needs no change to the drag controller.** Drops
   call `BT.move`; `move` accepts a parent in any root; `resolve` finds
   it. The only additions are drop targets on the rails and one rule:
@@ -550,8 +564,10 @@ root's top level; filing it further is an ordinary move afterwards.
 Every removal is a `move`. `emptyTrash` is one of the product's only two
 irreversible actions; deleting a board is the other, and it is
 irreversible for a different reason — it removes the container the undo
-stack and Trash both live in. Emptying Trash writes every removed id to
-the board's `deleted` list (§8.1), so no merge can bring them back.
+stack and Trash both live in. **Nothing else hard-deletes**: a checkpoint
+restore, a Replace and a merge move buckets to Trash and never write
+`deleted`. Emptying Trash writes one entry per removed bucket to the
+board's `deleted` list (§8.1), so no merge can bring them back.
 
 ```
  BT.remove(id)       move → [trash]              reversible
@@ -760,7 +776,10 @@ of two candidates would corrupt the wrong bucket.
 
 **The root is a real node with a real uuid**, so "top level" means
 "child of the primary root" and move, delete and detach have one code
-path.
+path. **The three root uuids are minted once, when the board is created,
+and never change.** The primary root's uuid is the board's id (§9.8);
+the Trash and Archive uuids travel with every copy, even when the root
+itself is omitted from an export (§8.3).
 
 **A root is a node structurally and not a bucket behaviourally.** It
 satisfies the node schema in full — including `tags`, which is required
@@ -787,8 +806,14 @@ root carries the field and can never be given a value in it.
     "roots": {
       "type": "object",
       "required": ["main-board-content","trash","archive"],
-      "additionalProperties": { "$ref": "#/$defs/node" }
+      "additionalProperties": false,
+      "properties": {
+        "main-board-content": { "$ref": "#/$defs/node" },
+        "trash":              { "$ref": "#/$defs/node" },
+        "archive":            { "$ref": "#/$defs/node" } }
     },
+    "rootsOmitted":  { "type":"array", "uniqueItems":true,
+                       "items":{ "enum":["trash","archive"] } },
     "palettes":      { "type":"array", "items":{"$ref":"#/$defs/palette"} },
     "activePalette": { "$ref": "#/$defs/uuid" },
     "tags":          { "type":"array", "items":{"$ref":"#/$defs/tag"} },
@@ -796,13 +821,25 @@ root carries the field and can never be given a value in it.
                        "additionalProperties": false,
                        "properties": {
                          "activePalette": { "$ref":"#/$defs/stamp" } } },
-    "deleted":       { "type":"array", "uniqueItems":true,
-                       "items":{"$ref":"#/$defs/uuid"} }
+    "deleted":       { "type":"array",
+                       "items":{ "type":"object",
+                                 "required":["id","rank"],
+                                 "additionalProperties": false,
+                                 "properties": {
+                                   "id":   { "$ref":"#/$defs/uuid" },
+                                   "rank": { "$ref":"#/$defs/rank" } } } }
   },
   "$defs": {
     "uuid":      { "type":"string",
                    "pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
     "replicaId": { "type":"string", "minLength":1 },
+    "rank": {
+      "type":"object", "required":["counter","ts","replicaId"],
+      "additionalProperties": false,
+      "properties": {
+        "counter":   { "type":"integer","minimum":0 },
+        "ts":        { "type":"integer","minimum":0 },
+        "replicaId": { "$ref":"#/$defs/replicaId" } } },
     "stamp": {
       "type":"array", "minItems":2, "maxItems":2,
       "prefixItems":[{ "type":"integer","minimum":0 },
@@ -2670,29 +2707,38 @@ chose.
 │                            [ Restore ]  [ ✕ ]        │
 └──────────────────────────────────────────────────────┘
 
- RESTORE — destructive, so it snapshots first
+ RESTORE — a dialog because of scale; nothing is deleted
  ┌────────────────────────────────────────────────┐
  │ Restore "before the big reorg"?                │
  │ The board becomes 84 buckets as of 2 hours ago.│
+ │ 7 buckets made since then will move to Trash.  │
  │ ☑ Snapshot the current board first             │
  │              [ Cancel ]  [ Restore ]           │
  └────────────────────────────────────────────────┘
 ```
 
-That checkbox is the whole safety story: restoring is the one action
-that discards everything since, and it offers its own undo in the same
-dialog.
+**A restore deletes nothing.** Buckets made since the checkpoint move to
+Trash, and the restore is one undo entry, so Ctrl+Z puts the board back.
+The snapshot checkbox is the second way back, and the only one after a
+refresh, because undo does not survive one. Restore is therefore a tier-2
+action (§9.5): a dialog because of scale, an ordinary button, no danger
+styling.
 
 **A restore is written as edits, not as a copy.** Every field and edge
 that differs from the checkpoint gets the checkpoint's value back as a new
-stamped edit, and buckets made since the checkpoint are removed with a
-DELETE (§10, *Live co-editing*), which adds them to `deleted`. Written
-this way, a restore in a live session reaches every peer and they all
-reach the same board; a copy written over the stored board would carry
-old stamps, and the next merge with any peer would undo the restore.
-Buckets emptied from Trash since the checkpoint stay gone, because
-`deleted` only grows (§8.1). In a live session the dialog adds one line:
-*"This changes the board for everyone in the session."*
+stamped edit. Buckets made since the checkpoint move to Trash as ordinary
+moves, with `trashedFrom` set, so restoring one from Trash puts it back
+where it was. A bucket that was in Trash in the checkpoint goes back to
+Trash. Written this way, a restore in a live session reaches every peer
+and they all reach the same board; a copy written over the stored board
+would carry old stamps, and the next merge with any peer would undo the
+restore. Buckets emptied from Trash since the checkpoint stay gone,
+because `deleted` only grows (§8.1). In a live session the dialog adds
+one line: *"This changes the board for everyone in the session. Buckets
+others made since then will move to Trash."* The rejected alternative
+removed the newer buckets with a hard delete. Then the snapshot taken
+first could not bring them back, because their ids were deleted for
+good, and restore became a third irreversible action.
 
 Exporting a file is a multi-step act producing an artifact to name, file
 and find again; a checkpoint is one click and lives where you work.
@@ -3088,8 +3134,20 @@ a user choosing it is forking.
 
 **Replace is written as edits, as a checkpoint restore is** (§9.6): every
 field and edge takes the incoming value as a new stamped edit, and buckets
-the incoming board lacks are removed with a DELETE. The result on screen
-is the same as overwriting the stored board. The difference shows in a
+the incoming board lacks move to Trash. A bucket already in Trash stays
+there. Replace deletes nothing, and it is one undo entry.
+
+**Replace changes only the roots the incoming document carries.** A root
+listed in its `rootsOmitted` (§8.3) is left exactly as it is. So
+replacing from a file or a link made with the default *What travels*
+settings, Archive and Trash unticked, keeps your whole Archive and your
+Trash. The dialog names the roots that will change and the count that
+moves to Trash: *"Replaces the board. Archive and Trash are not in the
+file and stay as they are. 6 buckets will move to Trash."* The rejected
+alternative read a missing root as an empty one, and a default export
+then emptied your Archive.
+
+The result on screen is the same as overwriting the stored board. The difference shows in a
 live session, where the replace reaches every peer, and on the next merge
 with any older copy, which cannot bring the replaced values back.
 
@@ -3742,10 +3800,17 @@ merged by MERGE-FIELD as one unit. Removing an entry or a tag writes
 `removed: true` under a new stamp rather than dropping it, so a copy that
 still has it cannot bring it back on the next merge.
 
-**Deleted ids win over everything.** The merged `deleted` is the union
-of both sides' lists. Any bucket whose id is in it is dropped from the
-result, on whichever side and in whichever root it sits, before edges
-are merged. A bucket whose parent was dropped this way, because someone
+**A deletion wins over what its emptier had seen.** The merged `deleted`
+is the union of both sides' entries; for one id, the entry with the
+higher `rank` is kept. After edges are merged, a bucket that an entry
+names is dropped from the result if, in the merged board as rendered
+(cycles resolved, below), it sits in the trash root and its edge ranks
+no higher than the entry's `rank`. A bucket whose edge outranks the entry
+was moved by someone who had not seen the empty, for example restored
+from Trash while offline, and it is kept: that move is newer work than
+the delete. The rejected alternative dropped every listed id wherever it
+sat. Then a bucket that Sam restored and rewrote while offline vanished
+when he came back, with no notice. A bucket whose parent was dropped this way, because someone
 moved or created it under a bucket that was emptied from Trash
 meanwhile, reattaches to the primary root's top level, and the merge
 notice below names it. That keeps the property that no bucket is ever
@@ -3866,7 +3931,14 @@ machinery and merges normally in turn.
  └─────────────────────────────────────────────────────┘
 ```
 
-The notice counts **only what was replaced**, never what was added or
+The notice also names **buckets that were in your Trash and were
+emptied on another copy**: *"3 buckets in your Trash were permanently
+deleted on another copy  [ Download them ]"*. They are gone from your
+copy too, so the notice offers their last content as a file. A deletion
+never reaches a bucket outside Trash (above), so this line never names
+one.
+
+The notice counts **only what was replaced or removed**, never what was added or
 what merged cleanly — a count that included clean merges would be large,
 uninformative and quickly ignored. It persists until dismissed rather
 than timing out, because a toast that expires while you are reading a
@@ -4042,17 +4114,27 @@ about the board:
  DEF     { list, id, value, stamp: [ts, replicaId] }
          one palette (its name), one palette entry, one tag
          definition, or activePalette; removal is removed: true
- DELETE  { ids: [ … ] }
-         emptying Trash, and the removals of a checkpoint restore
-         or a Replace; adds the ids to deleted
+ DELETE  { entries: [ { id, rank } … ] }
+         emptying Trash, and nothing else; adds the entries to
+         deleted
  TEXT    character inserts and deletes inside title or body,
          while someone is typing (below)
 ```
 
 A receiving peer applies each one with MERGE-FIELD or LATER-EDGE, or for
-DELETE by adding the ids to `deleted` and dropping those buckets
-(*Deleted ids win over everything*, above), exactly as if it had come inside a
-file. Those rules are already order-free and
+DELETE by adding the entries to `deleted` and applying the deletion rule
+(*A deletion wins over what its emptier had seen*, above), exactly as if
+it had come inside a file.
+
+**A peer cannot hard-delete a bucket that is not in Trash.** The deletion
+rule removes a bucket only where the receiver's merged board has it in
+Trash, on the recorded edge or a lower-ranked one. An entry for a bucket
+outside Trash does nothing on the receiver, and the sender's copy gets
+the bucket back from the next merge. So every hard delete, from any peer
+or any file, passes through Trash first, where every copy can see it and
+anyone can restore it. The rejected alternative applied a DELETE to any
+id it named: one buggy or hostile peer could then remove every bucket on
+every copy, with no Trash step and no undo. Those rules are already order-free and
 repeat-safe: an operation that arrives twice, or after a newer one, changes
 nothing. So the channel needs no ordering guarantee and no
 acknowledgement. **Live editing is the existing merge, run continuously.**
@@ -4317,8 +4399,8 @@ otherwise skipped and named, like any other field.
 
 **Emptying Trash by any peer empties the matching part of every stack.**
 It is sent as one DELETE operation (*What is sent*, above), which removes
-the buckets on every copy and adds their ids to `deleted`, so no peer and
-no later merge brings them back. On each peer, entries that name those
+the buckets on every copy where they are still in Trash and adds the
+entries to `deleted`, so no peer and no later merge brings them back. On each peer, entries that name those
 buckets are dropped, and their owner is told once. This is the rule in
 §9.6, applied to several stacks.
 
@@ -4326,8 +4408,11 @@ buckets are dropped, and their owner is told once. This is the rule in
 session, a bucket in Trash can hold edits someone made after it was
 trashed (*Trash under an editor*, below). Before the hard delete, the
 dialog adds one line per person who edited a bucket in Trash during this
-session: *"Sam edited 'Review' in Trash during this session."* The
-dialog is the tier-3 one in §9.5; only this line is added.
+session: *"Sam edited 'Review' in Trash during this session."* It also
+adds one line per bucket another person moved to Trash during this
+session: *"Dana moved 'Spec' to Trash 20 seconds ago."* A bucket trashed
+by mistake a moment earlier is the one most likely to be wanted back. The
+dialog is the tier-3 one in §9.5; only these lines are added.
 
 #### Conflicts people can see
 
