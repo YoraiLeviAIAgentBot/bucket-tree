@@ -109,9 +109,10 @@ description; irreversibility gets a warning. A product that shouts about
 reversible actions has taught you to ignore it by the time it needs to
 shout.
 
-**A general mechanism with a specific policy on top.** The API addresses
-collapse state per panel; the interface shares it across canvases. When
-the policy changes, the mechanism does not.
+**A general mechanism with a specific policy on top.** Collapse is
+stored per panel instance; a fold made in the interface is written to
+every panel of the same kind (§8.7). When the policy changes, the
+mechanism does not.
 
 **Never assume a thing is singular.** A board can show two canvases, so a
 camera belongs to a canvas, not to the board. Singletons do not announce
@@ -130,15 +131,38 @@ their own obsolescence.
 | **root** | a named top-level tree inside a board: `main-board-content`, `trash`, `archive`. Not a bucket — it cannot be dragged, coloured, tagged or deleted. The primary root's title is the board's title and is editable; `trash` and `archive` are named by the product and are not. |
 | **rail** | a collapsed panel or root shown as a 24px named strip. Always the way back to what it hides. |
 | **canvas** | the spatial view. Buckets nest visually; layout is real DOM nesting, not coordinates. |
-| **outline** | the indented list view. A flat sequence of rows, not nested elements. |
+| **outline** | the indented list view: the primary root as rows, and the other roots as rails below a visual break. A flat sequence of rows, not nested elements. |
 | **panel** | a dockable surface: Outline, Canvas, References, Trash, Archive, Checkpoints. |
-| **leaf** | one cell of the tiled layout, holding one or more panels as tabs. |
+| **leaf** | one cell of the tiled layout, holding one or more panels as tabs. Never a bucket: a bucket with no children is a **childless bucket**. |
 | **workspace** | all your boards, plus what outlives any one of them: the tag and palette library, the layout, key bindings. |
 | **replica** | one browser that has written to a document, identified by `replicaId`, used for merge. |
 | **live session** | browsers editing one board at the same moment, connected directly to each other. Started by one person, joined through a link. |
 | **peer** | one browser in a live session. One tab per browser takes part; peers are always different browsers. |
 | **presence** | what a peer shows of itself to the others: name, colour, cursor, selection, current panel. Never saved. |
 | **relay** | the small signalling service that introduces browsers to each other at the start of a live session. It never sees a board. |
+| **primary root** | `main-board-content`, the root that holds the board's content. Trash and Archive are the other two roots. |
+| **scope** | the bucket a Canvas or References panel is drawn from (`ui.panels.*.scope`). A canvas with no scope draws its whole root. |
+| **active panel** | the one panel that has the keyboard, marked with a 2px accent. |
+| **target canvas** | the canvas that a control outside any panel acts on: the active panel if it is a canvas, otherwise the canvas that was active last. The toolbar's zoom, Fit, Reset view and density, the `F` key, a click on an outline row and a share link's view items all act on it. |
+| **editing** | a bucket's title or body open as a text field. In this document "focus" means only keyboard focus inside a text field or a control. |
+| **stamp** | `[ts, replicaId]` on one field or definition: who wrote it and when (§10, STAMP). |
+| **edge** | a bucket's place: its parent and its fractional index among its siblings, merged as one fact (§10). |
+| **counter**, **rank** | an edge's counter is one more than the highest the writer has seen on that bucket. An edge's rank is (counter, ts, replicaId), compared in that order (§10, LATER-EDGE). |
+| **fractional index** | a string key that sorts between its neighbours, so an insertion never renumbers a sibling (§10). |
+| **tombstone** | a character erased during a live session, kept so later inserts can still find their place (§10). Never stored in a board. |
+| **view document** | this browser's private document for one board: view state, a layout override, share toggles and a live session key (§8.1). Never merged, never sent. |
+| **view slice** | the items of the sender's view state that a share link carries, chosen in *What travels* (§9.7). |
+| **travelling copy** | the tag and palette definitions a board document carries, rewritten from the workspace library on every save (§9.6). |
+| **writer**, **follower** | among the windows of one browser on one board, the writer holds the board's lock and writes; a follower renders and sends intents (§10). |
+| **intent** | a follower's request for an action, applied by the writer and sent back as state (§10). |
+| **arrival bar** | the dismissible banner that names every non-default item a share link applied (§9.7). |
+| **density lens** | the per-panel ceiling over every card's text state: Comfortable, Compact, Titles (§9.1). |
+| **ribbon** | the row of per-card actions under a card's header (§9.1). |
+| **chip** | a small inline label: a colour chip in a card header, a tag chip, or a reference chip in a body. |
+| **legend** | the key to the active palette at the top of the Outline panel, with a count per entry (§9.3). |
+| **palette**, **entry**, **key** | a palette is a named set of entries. An entry gives one meaning a label, a hex colour and an optional glyph. Its key is the stable id a bucket stores in `render.color`. |
+| **checkpoint** | a named, durable copy of one board at a moment you chose (§9.6). |
+| **demo board** | the content of the first board on first run, and of a board made with *Load the demo* (§9.8). |
 
 ---
 
@@ -387,7 +411,7 @@ rank, a bucket that someone moved out of Trash before they saw the empty
 is kept, because that move outranks the entry. The list only grows; its size lands on the share-link budget, as
 part of the merge metadata overhead that §7.2 says must be measured.
 
-View state (`ui`: selection, focus, camera, collapse, density, filter) is
+View state (`ui`: selection, scope, camera, collapse, density, filter) is
 **not in the board document**. It is a second document per board and per
 browser, stored under its own key, `buckettree.view.<uuid>`:
 
@@ -555,8 +579,8 @@ They are both roots and they are not interchangeable.
 ```
 
 Trash accumulates chronologically and is emptied. Archive is organised
-and is not: nothing removes an archived bucket except the person who
-put it there. A bucket dragged onto the Archive rail lands at that
+and is not: nothing removes an archived bucket except an explicit
+action by a person or an agent. A bucket dragged onto the Archive rail lands at that
 root's top level; filing it further is an ordinary move afterwards.
 
 ### 8.4 · Removing things
@@ -597,8 +621,21 @@ the rename is the point: it was never a delete.
 ```
 
 `render.trashedFrom` records `{parentId, index, at}` so restore returns
-a bucket to where it came from — clamped if the parent shrank, appended
-to the primary root with a toast if the parent is gone. Unwrap also
+a bucket to where it came from, by one named rule:
+
+```
+ RESTORE-PLACE
+   parent still exists, outside Trash → under parentId, at index,
+                                       clamped to its child count
+   parent gone, or itself in Trash    → appended at the end of the
+                                       primary root's top level, and
+                                       a toast says so: "Restored
+                                       Testing to the top level: its
+                                       old parent is gone."
+```
+
+Restoring from a menu, dragging out of Trash or Archive, and a merge that
+must re-home a bucket all use RESTORE-PLACE. Unwrap also
 records `promotedChildren`, so restoring can offer to re-gather them.
 It lives under `render` because `render` travels on export: a trashed
 subtree sent to somebody else still knows where it belonged.
@@ -709,13 +746,14 @@ import repair.
 ### 8.7 · Collapse across views
 
 Collapse is **view state**: it lives in the viewer's view document (§8.1),
-never in the board. It is **stored per panel instance**, because two canvas
-panels can show different subtrees and each needs its own folding. The
-API addresses it by panel **kind** rather than by instance, and `VIEWS`
-is an enumeration rather than a magic string:
+never in the board. It is **stored per panel instance**, so that a panel
+can fold on its own when a caller asks for that. The API addresses it by
+panel **kind**, or by one panel's instance id when a caller names one,
+and `VIEWS` is an enumeration rather than a magic string:
 
 ```js
-BT.VIEWS = Object.freeze({ CANVAS: 'canvas', TREE: 'tree' });
+BT.VIEWS = Object.freeze({ CANVAS: 'canvas', OUTLINE: 'outline' });
+// views: a list of kinds, or of panel instance ids such as 'pnl-04'
 BT.collapse(id, views = [BT.VIEWS.CANVAS])
 BT.expand  (id, views = [BT.VIEWS.CANVAS])
 BT.toggleCollapse(id, views = [BT.VIEWS.CANVAS])
@@ -727,11 +765,11 @@ direction of a toggle? **The first element of the list is the
 reference.**
 
 ```
- toggle(id, ['canvas','tree'])   canvas decides, both are written
- toggle(id, ['tree','canvas'])   tree decides,   both are written
+ toggle(id, ['canvas','outline'])   canvas decides,  both are written
+ toggle(id, ['outline','canvas'])   outline decides, both are written
 
  ┌──────────┬─────────┬───────────────┬─────────────────────┐
- │ canvas   │ tree    │ toggle(c,t)   │ result              │
+ │ canvas   │ outline │ toggle(c,o)   │ result              │
  ├──────────┼─────────┼───────────────┼─────────────────────┤
  │ collapsed│collapsed│ → EXPAND both │ both expanded       │
  │ collapsed│expanded │ → EXPAND both │ both expanded  SYNC │
@@ -747,15 +785,23 @@ rejected — it would be `views[0]` in essentially every call. Flipping
 each view independently was rejected because a disagreeing pair simply
 swaps, which is almost never wanted.
 
-The keyboard uses a conservative rule instead: any view expanded
-collapses all. Pressing the key twice therefore always gives
-all-collapsed then all-expanded.
+The keyboard does not use a multi-view toggle. Space, ← and → fold in
+the active panel's kind only (the rule below). Over a multi-selection,
+Space uses a conservative rule: if any member is expanded, it collapses
+all of them. Pressing the key twice therefore always gives all-collapsed
+then all-expanded.
 
-Naming a kind applies to every panel of that kind, which is how the
-product's policy — all canvas panels fold together — is expressed in the
-signature itself rather than layered on top of it. The storage is
-per instance, so a future panel that wants its own folding needs no
-change to the schema, only a call that names it.
+**The rule, stated once.** Collapse is stored per panel instance. A fold
+made in the interface, by a chevron, Space, ← or →, is written to every
+panel of the kind it was made in: in a canvas, to every canvas panel; in
+an outline, to every Outline panel. Canvas folds and outline folds stay
+independent of each other. Folding one panel alone is possible only
+through the API, by naming that panel's instance id in `views`. So a
+future panel that wants its own folding needs no change to the schema,
+only a call that names it. The rejected alternative folded each panel on
+its own from the interface. Then two canvases of one board show one
+bucket open in one and shut in the other, and a drag between them can
+lose sight of its target.
 
 ### 8.8 · Identity
 
@@ -959,7 +1005,7 @@ root carries the field and can never be given a value in it.
                                "panX":{"type":"number"},
                                "panY":{"type":"number"}}},
               "density":   { "enum":["comfortable","compact","titles"] },
-              "focus":     { "$ref":"#/$defs/uuid" },
+              "scope":     { "$ref":"#/$defs/uuid" },
               "direction": { "enum":["outgoing","incoming","both"] },
               "depth":     { "type":"integer","minimum":1 }
             }
@@ -973,7 +1019,7 @@ root carries the field and can never be given a value in it.
       "type":"object", "additionalProperties": false,
       "properties": {
         "text":   { "type":"string" },
-        "colour": { "type":"array", "uniqueItems":true,
+        "color":  { "type":"array", "uniqueItems":true,
                     "items":{"type":"string"} },
         "tag":    { "type":"array", "uniqueItems":true,
                     "items":{"$ref":"#/$defs/uuid"} },
@@ -1014,9 +1060,10 @@ root carries the field and can never be given a value in it.
 ```
 
 **View state is keyed by panel instance, never by view kind.** A board
-can hold two canvas panels focused on different subtrees, and each needs
-its own camera, its own collapse set and its own density. One shared
-camera would make the two-canvas layout pointless.
+can hold two canvas panels scoped to different subtrees, and each needs
+its own camera, its own scope and its own density. Collapse is stored per
+instance too, and the interface writes a fold to every panel of a kind
+(§8.7). One shared camera would make the two-canvas layout pointless.
 
 **`ui`, `filter`, `layoutNode`, `split` and `leaf` are not referenced by
 the board.** The board schema keeps them in `$defs` because the view
@@ -1068,17 +1115,18 @@ most questions about where a control lives.
                        └─ the surfaces in 9.1 … 9.11
 ```
 
-**A panel is a renderer bound to a root or to a focus inside one.** That
+**A panel is a renderer bound to a root or to a scope inside one.** That
 single sentence is what makes the roster coherent: a second canvas is
 not a special case, it is a second renderer over the same root with its
-own focus, and a Trash panel is the same renderer bound to a different
+own scope, and a Trash panel is the same renderer bound to a different
 root.
 
 ```
  kind          renders                          how many
  ─────────────────────────────────────────────────────────────
- Canvas        a root, spatially, from a focus   ≥ 1, always
- Outline       the whole document as rows        0 or more
+ Canvas        a root, spatially, from a scope   ≥ 1, always
+ Outline       the primary root as rows,         0 or more
+               the other roots as rails
  References    one bucket's link neighbourhood   0 or more
  Trash         the trash root alone              0 or more
  Archive       the archive root alone            0 or more
@@ -1124,8 +1172,9 @@ screen and the thing it explains on the other. Should they ever need to
 separate, the legend becomes a fourth panel kind and this section is
 where that is recorded — but it is one panel, deliberately.
 
-**Two Outline panels are legal and each keeps its own scroll, its own
-collapse set and its own rail states.** They share the legend's counts
+**Two Outline panels are legal and each keeps its own scroll and its own
+rail states.** A fold made in either one is written to both, as it is for
+two canvases (§8.7). They share the legend's counts
 and the filter query, because the counts belong to the board and the
 query belongs to the viewer, not to one panel. This is the same rule that governs two canvases, stated once here
 rather than twice.
@@ -1159,8 +1208,9 @@ list. Opening the panel does not remove the rail.
   cursor. Each person in a live session has their own.
 - **It never owns the filter query.** One query object, several
   renderers, and any surface that changes it changes it for all of them.
-- **It does own its camera, its collapse set, its density and its
-  focus**, all keyed by panel instance. That is what makes two canvases
+- **It does own its camera, its density, its scope and its stored
+  collapse set**, all keyed by panel instance; the interface writes a
+  fold to every panel of a kind (§8.7). That is what makes two canvases
   on one board worth having.
 
 ### 9.1 · The card
@@ -1195,8 +1245,8 @@ card you can see, which the rule about controls hiding their own
 affordances forbids. At Compact the ceiling is `clamped`, so the ribbon
 remains. In the header it is visible at every density on
 every card. The child-count badge renders only when the bucket has
-children, so a card with children shows seven header elements and a leaf
-shows six.
+children, so a card with children shows seven header elements and a
+childless bucket shows six.
 
 An uncoloured card renders an **empty slot of the same width**, so
 titles stay aligned down a column. Emoji are variable width and render
@@ -1371,7 +1421,9 @@ ideas, neither overloaded.
 
 #### Density
 
-A segmented control in the view cluster sets a ceiling over every card.
+A segmented control in the view cluster sets a ceiling over every card
+in the target canvas (§5). Density is stored per panel, so a second canvas
+keeps its own.
 
 ```
  │ … │ ⊖ 100% ⊕ │ Fit │ View: [Comfortable|Compact|Titles] │
@@ -1420,7 +1472,8 @@ In a live session the verb reaches every peer, and a card someone is
 typing in stays open until they blur it (*Text state*, above).
 
 Scope is stated by the surface rather than inferred. The **toolbar**
-verb always means every card in the board. The **card menu** verb always
+verb always means every card in the primary root; cards in Trash and
+Archive are not touched. The **card menu** verb always
 means the current selection and puts the count in its own label — *"Set
 text of 6…"*. Neither silently respects the filter: a board filtered to
 6 of 84 must not have a menu item meaning 6 in one place and 84 in
@@ -1461,7 +1514,8 @@ wrapper.
 vertical movement to horizontal pan. Ctrl or Cmd with the wheel zooms
 about the cursor, re-solving pan so the point under the pointer stays
 pinned. The listener is non-passive and always prevents default, so the
-page itself never scrolls. Zoom is clamped to 0.15–3 in every path, and
+page itself never scrolls. The toolbar's zoom, Fit and Reset view act on
+the target canvas (§5). Zoom is clamped to 0.15–3 in every path, and
 the toolbar buttons **disable** at both limits rather than silently
 doing nothing.
 
@@ -1489,19 +1543,19 @@ costs you your work.
 
 #### Scoping a canvas to a subtree
 
-A canvas panel draws a root **from a focus**. With no focus it draws the
+A canvas panel draws a root **from a scope**. With no scope it draws the
 whole root; with one, it draws that bucket's subtree and nothing else.
 This is what two canvases are for — one holding the source, one holding
 the destination, and a drag between them that would otherwise be a
 scroll, a fold and a hope.
 
-Focus is per panel instance, so scoping one canvas never moves another.
+Scope is per panel instance, so scoping one canvas never moves another.
 
 ```
- IN     ⋮ menu → Focus here · or double-click a card's background ·
+ IN     ⋮ menu → Scope here · or double-click a card's background ·
         or drag a bucket onto another canvas panel's header
  BACK   click any crumb · or the board's own name, the first crumb ·
-        or ⋮ menu → Focus → Whole board
+        or ⋮ menu → Scope → Whole board
 ```
 
 The third gesture drags a **bucket**, not a panel, so it does not
@@ -1531,18 +1585,18 @@ a thing users cannot predict. Crumbs state where you are and where you
 can go in the same six characters. The count is stated because "3 of 84"
 and "3 buckets" are different facts and only one of them is reassuring.
 
-**A focused canvas is a view, not a mode.** Creating a bucket in it
-creates a child of the focus. Filtering it filters the whole board and
-dims what does not match, exactly as an unfocused canvas does — the
+**A scoped canvas is a view, not a mode.** Creating a bucket in it
+creates a child of the scope bucket. Filtering it filters the whole board and
+dims what does not match, exactly as an unscoped canvas does — the
 readout then reads *"2 of 3 shown here · 6 of 84 on the board"*, because
 a filter that appears to match nothing while matching six things
 elsewhere is the "my data is gone" failure again. Undo is not scoped:
-one stack per board. An undo that reaches outside the focus still
+one stack per board. An undo that reaches outside the scope still
 applies, and it shows what it reverts first, as every undo does (§9.6):
-the canvas widens its focus to the nearest ancestor that holds the
-change. The new focus is a view change and never enters the stack.
+the canvas widens its scope to the nearest ancestor that holds the
+change. The new scope is a view change and never enters the stack.
 
-**If the focused bucket is trashed**, the panel follows it rather than
+**If the scope bucket is trashed**, the panel follows it rather than
 clearing, exactly as the References panel does:
 
 ```
@@ -1553,16 +1607,16 @@ clearing, exactly as the References panel does:
  └──────────────────────────────────────────────────────┘
 ```
 
-Clearing the focus instead would silently swap a three-bucket view for
+Clearing the scope instead would silently swap a three-bucket view for
 an eighty-four-bucket one at the moment the user is least expecting it,
-and would lose the place they were working. **If the focused bucket is
+and would lose the place they were working. **If the scope bucket is
 destroyed outright** — the one path that does that is emptying Trash —
 the panel falls back to the whole board and says so once, in a toast,
 because there is nothing left to follow.
 
-A focus that names a bucket in a **different root** from the panel's own
+A scope that names a bucket in a **different root** from the panel's own
 is legal and is how the Trash case above renders: the panel binds to the
-root its focus lives in.
+root its scope lives in.
 
 This rule is verified by one assertion in a real browser. Pointer
 capture on the viewport makes the target of the synthesised click
@@ -1636,7 +1690,7 @@ unambiguous.
  1  DISCARD any member whose ancestor is also in the selection.
     Moving a parent already moves its children; moving both would
     ask a bucket to be in two places. The survivors are the
-    selection's ROOTS.
+    selection's TOP MEMBERS.
  2  REFUSE the whole drop if the target parent is inside any
     surviving member's subtree, and say so. Partial application
     would leave the user with half a move and no way to name what
@@ -1722,7 +1776,7 @@ The outline is a flat list of absolutely-indented rows, indented
 `4 + depth × 14` pixels, not nested elements. A collapsed row omits its
 descendants from the DOM entirely, unlike a collapsed card, which stays
 and hides through CSS. Clicking a row selects the bucket **and** moves
-the canvas to it; clicking the chevron only folds the row.
+the target canvas (§5) to it; clicking the chevron only folds the row.
 
 An uncoloured row renders a blank glyph slot of the same width as a
 coloured one, so titles stay aligned down the outline exactly as they do
@@ -1760,10 +1814,9 @@ Archive is the same panel with `[ Empty Trash ]` absent, because
 Its extra column is when it was archived.
 
 Both accept drops from a canvas or an outline, which is the bulk route
-in. Dragging out restores to the original parent where it still exists,
-and to the primary root with a toast where it does not — the same rule a
-restore verb follows, because they are the same operation reached two
-ways. Selection is shared with every other panel, so *"select six in
+in. Dragging out of either panel onto a place is a plain move to that
+place. Choosing *Restore* places the bucket by RESTORE-PLACE (§8.4), the
+same rule every restore follows. Selection is shared with every other panel, so *"select six in
 Trash, drag them back"* needs no new mechanism.
 
 **Checkpoints is a panel, not a dialog.** It lists saved states of the
@@ -2127,7 +2180,7 @@ leaf holds one or more panels as tabs.
  │        ├───────────────────────────────────────┤
  │        │            Canvas  (B)                │
  └────────┴───────────────────────────────────────┘
-   two canvases of one board, focused on different
+   two canvases of one board, scoped to different
    subtrees — what a fixed layout can never give you,
    and what "drag this from over there to over here"
    needs
@@ -2153,7 +2206,7 @@ exportable like palettes.
 ```
 
 ```
- ① FOCUS IS VISIBLE
+ ① THE ACTIVE PANEL IS VISIBLE
  ┌────────┬───────────────────────┬═════════════┐
  │Outline │        Canvas         ║ References  ║ ← 2px accent
  └────────┴───────────────────────┴═════════════┘
@@ -2242,7 +2295,7 @@ const FIT_STRATEGIES = {
                 trash:200, archive:200 },
     divider: 4, rail: 24,
     tabbedBelow: 640,
-    railOrder: 'least-recently-focused',
+    railOrder: 'least-recently-active',
     protect: ['canvas'],
   },
   'canvas-priority': { /* side panels rail sooner */ },
@@ -2262,13 +2315,13 @@ function testable in the model layer with no browser:
  canvas+2 rails    320 + 24 + 24      =  368px
 
  ≥ 748    all three, proportional
- 748–564  rail the least-recently-focused side panel
+ 748–564  rail the least-recently-active side panel
  564–368  rail both; the canvas holds its minimum
  < 640    tabbed mode overrides everything above
 ```
 
 Ratios are preserved while everything fits, panels rail in
-least-recently-focused order once they cannot, and widening restores
+least-recently-active order once they cannot, and widening restores
 them automatically — the layout is deferred, never destroyed. Letting
 the canvas absorb the loss while side panels keep their pixel width was
 rejected as backwards: it squeezes the product to protect the furniture.
@@ -2302,9 +2355,9 @@ rather than arithmetic, and it is labelled as one.
 
 **Transitions.** Crossing 640px is instant rather than animated: an
 animated re-layout during a window resize is a stutter, and the user is
-already watching the window move. The focused panel becomes the active
-tab, or the canvas does if the focused panel was railed. Widening
-restores focus to whichever panel was the active tab.
+already watching the window move. The active panel becomes the active
+tab, or the canvas does if the active panel was railed. Widening
+restores the active panel to whichever panel was the active tab.
 
 **Layout and boards.** One layout serves the workspace by default, so
 switching boards changes only what the panels contain and the screen
@@ -2323,7 +2376,7 @@ simply read through.
 'timeline' is not available in this version [ Choose another ]"* rather
 than collapsing. Silently dropping a leaf reshapes a layout the user
 built. The same reasoning rules out the two alternatives for a panel
-whose *content* becomes invalid — clearing its focus loses where you
+whose *content* becomes invalid — clearing its scope loses where you
 were, and freezing the last good render shows something that is no
 longer true.
 
@@ -2533,7 +2586,7 @@ Every mutation triggers a save, debounced 500ms trailing. Below about
 second, a refresh after a quick edit loses it. The interval is a named
 constant in one place.
 
-Any view-state change (collapse, camera, selection, focus, density, the
+Any view-state change (collapse, camera, selection, scope, density, the
 filter, the share toggles, a layout override) must trigger a save of the
 view document (`buckettree.view.<uuid>`), and text-state changes and
 model mutations a save of the board document, so a refresh restores both.
@@ -2626,7 +2679,7 @@ stale the moment a verb is added.
 ```
  ENTERS THE STACK                    DOES NOT
  create · update on blur             selection, and its order
- remove · unwrap · archive           focus, camera, zoom, pan
+ remove · unwrap · archive           scope, camera, zoom, pan
  trash · restore                     which panel has the keyboard
  move · reorder · sort               opening a menu or a popover
  duplicate · cut · paste             a filter query, and its results
@@ -2911,7 +2964,7 @@ board that reused the key would overwrite it half a second later.
 │  ┌────────────────────────────────────────────────────┐  │
 │  │ What travels                                       │  │
 │  │  ☑ Collapse state      ☑ Density                   │  │
-│  │  ☑ Filter              ☐ Focus on selected bucket  │  │
+│  │  ☑ Filter              ☐ Scope of my canvas        │  │
 │  │  ☐ Camera — the area you're looking at, refitted   │  │
 │  │      to their screen                               │  │
 │  │  ☐ 📦 Archive (41 buckets, 12 KB)                  │  │
@@ -2988,17 +3041,17 @@ the kind that owns it, and to that panel only.**
  ────────────────────────────────────────────────────────────
  collapse      the viewer    every one of the recipient's panels
  filter        the viewer    the one query object, so every view
- density       a panel       the recipient's focused canvas
- focus         a panel       the recipient's focused canvas
- camera        a panel       the recipient's focused canvas
+ density       a panel       the recipient's target canvas
+ scope         a panel       the recipient's target canvas
+ camera        a panel       the recipient's target canvas
  palette       the workspace merged into the library, never
                              replacing it
 ```
 
-The focused canvas is the target rather than all of them, because a
+The target canvas (§5) is the target rather than all of them, because a
 sender framing one region meant *look here*, and applying that to two
 canvases would destroy the reason the recipient had two. Where the
-recipient has no panel of the owning kind — a link carrying a focus
+recipient has no panel of the owning kind — a link carrying a scope
 arriving at a layout with the canvas closed, which the invariants make
 impossible for canvas but not for anything else — the item is dropped,
 and the arrival bar names it as dropped rather than staying silent.
@@ -3036,7 +3089,7 @@ that moment asks them to understand a system they have not yet seen.
 **States.** Meters update live. Rows that cannot apply to a destination
 are shown greyed with a one-line reason rather than removed, because a
 panel whose rows move between destinations is two panels wearing one
-name: every view row (collapse, filter, density, focus, camera) greys
+name: every view row (collapse, filter, density, scope, camera) greys
 out for files and commits — *"not saved in files — a file carries the
 board; how you look at it stays in your browser."* A file is the board
 document alone (§8.1), so a view slice has nowhere to go in one. The
@@ -3329,7 +3382,7 @@ embedded chips would break the indent column.
 
 ```
 ┌── REFERENCES ────────────────────────────────────────────┐
-│ focus  [ 🚫 Rejected  a68abe        ]   ⌖ centre on card │
+│ scope  [ 🚫 Rejected  a68abe        ]   ⌖ centre on card │
 │ show   (•) outgoing  ( ) incoming  ( ) both              │
 │ depth  [ 3 ▾ ]        filter [ inherit from Outline ▾ ]  │
 ├──────────────────────────────────────────────────────────┤
@@ -3350,7 +3403,7 @@ embedded chips would break the indent column.
 └──────────────────────────────────────────────────────────┘
 ```
 
-**A tree from a focus, not a graph.** A tree has a reading order and a
+**A tree from a scope, not a graph.** A tree has a reading order and a
 root; a force-directed graph has neither, which is why it looks
 impressive and answers nothing. Cycles are marked and stopped rather
 than drawn as loops. Depth is a control, so the view cannot explode.
@@ -3363,27 +3416,27 @@ which a graph view can never do.
 **States.**
 
 ```
- NO FOCUS CHOSEN
+ NO SCOPE CHOSEN
  ┌──────────────────────────────────────────────┐
- │ focus  [ none                             ]  │
+ │ scope  [ none                             ]  │
  ├──────────────────────────────────────────────┤
  │   Select a bucket to see what it links to    │
  │   and what links to it.                      │
  │   Write [[a68abe]] in a body to make a link. │ ← teaches the
  └──────────────────────────────────────────────┘   syntax at the
                                                     moment it is
- FOCUSED, NOTHING TO SHOW                           relevant
+ SCOPED, NOTHING TO SHOW                            relevant
  ┌──────────────────────────────────────────────┐
  │ 🚫 Rejected                                  │
  │   No outgoing references.                    │
  │   ── incoming, none ──────────────────────   │ ← the section
  └──────────────────────────────────────────────┘   stays, empty
 
- FOCUSED ON A BUCKET SINCE TRASHED — it follows
+ SCOPED TO A BUCKET SINCE TRASHED — it follows
  ┌──────────────────────────────────────────────┐
- │ focus  [ 🗑 Old rationale   8c2b77         ]  │
+ │ scope  [ 🗑 Old rationale   8c2b77         ]  │
  │ ⚠ This bucket is in Trash.                   │
- │   [ Restore it ]   [ Focus something else ]  │
+ │   [ Restore it ]   [ Scope to another ]     │
  ├──────────────────────────────────────────────┤
  │ 🗑 Old rationale                             │
  │ ├─→ ⚠️  Needs example        (still live)    │
@@ -3393,7 +3446,7 @@ which a graph view can never do.
 
 The empty incoming section stays rather than collapsing, because a
 missing section and a section with nothing in it are different claims.
-The panel **follows** a focus into Trash rather than clearing it —
+The panel **follows** a scope into Trash rather than clearing it —
 clearing loses where you were, and the references beneath still resolve,
 which is the whole point of Trash being a root rather than an absence.
 
@@ -3481,7 +3534,7 @@ short id.
 
 ### 9.11 · Keyboard
 
-Three contexts, resolved in order: **text field**, then the **focused
+Three contexts, resolved in order: **text field**, then the **active
 panel**, then **global**.
 
 A text field always wins and owns everything except three keys —
@@ -3502,7 +3555,7 @@ give me the next one."* In a text field it commits, creates a sibling
 and starts editing it; on the board it creates a sibling and starts
 editing. Held down it is a fast capture loop.
 
-The focused panel owns navigation and its own verbs. Global bindings are
+The active panel owns navigation and its own verbs. Global bindings are
 a small fixed set that work from anywhere.
 
 ```
@@ -3523,13 +3576,14 @@ a small fixed set that work from anywhere.
    Ctrl+D            duplicate
    Delete            move to Trash       Shift+Delete unwrap
    Ctrl+Shift+A      archive
-   Space             collapse or expand the selection's children
+   Space             collapse or expand the selection's children,
+                     in the active panel's kind (§8.7)
    1–9 / 0           apply palette entry N / clear the colour
-   F                 centre the view on the selection
+   F                 centre the target canvas on the selection
    Escape            clear the selection
 ```
 
-**Focus is not selection.** Moving focus between panels changes where
+**The active panel is not the selection.** Moving between panels changes where
 keystrokes go and nothing else: what is selected, what is scrolled to
 and what is being edited are all untouched. This is the same guarantee
 panning carries, for the same reason — a navigation gesture that
@@ -3566,7 +3620,7 @@ with anything, and every layout action is reachable by mouse.
 
 `Ctrl+A` stays unbound so text selection keeps working. `Ctrl+E` is
 avoided because Chrome takes it. `Ctrl+C` and `Ctrl+V` are intercepted
-only when the board has focus and no text range is selected, so copying
+only when the board is the active panel and no text range is selected, so copying
 text out of a card still works.
 
 > Platform constraint: a hosted page never sees chords the host claimed
@@ -3581,7 +3635,7 @@ text out of a card still works.
 > bound — and every layout action stays reachable by mouse, which is
 > what makes shipping them unassigned tolerable rather than a gap.
 
-Focusing the board with nothing selected selects the first top-level
+Making the board the active panel with nothing selected selects the first top-level
 bucket, which is how a keyboard-only user gets a first selection at all.
 
 ```
@@ -3613,7 +3667,7 @@ bucket, which is how a keyboard-only user gets a first selection at all.
 ```
 
 The overlay is generated from the same binding map that registers the
-handlers, so it cannot go stale, and it opens **scoped to the focused
+handlers, so it cannot go stale, and it opens **scoped to the active
 panel** — "what do my keys do right now" is one keypress away. The
 *Available, not assigned* section is what makes the empty defaults
 honest: without it a user sees a short list and concludes there is no
@@ -3831,7 +3885,8 @@ the delete. The rejected alternative dropped every listed id wherever it
 sat. Then a bucket that Sam restored and rewrote while offline vanished
 when he came back, with no notice. A bucket whose parent was dropped this way, because someone
 moved or created it under a bucket that was emptied from Trash
-meanwhile, reattaches to the primary root's top level, and the merge
+meanwhile, is appended to the primary root's top level as in
+RESTORE-PLACE (§8.4), and the merge
 notice below names it. That keeps the property that no bucket is ever
 unreachable.
 
@@ -4306,7 +4361,7 @@ selection inside that field, and the panel it is working in.
 ```
  PRESENCE { name, colour,
             selection: [ bucket ids ],      from ui.selection
-            panel:     its kind and its focus bucket, from ui.panels
+            panel:     its kind and its scope bucket, from ui.panels
             editing:   { bucket, field: title | body,
                          caret: <char id>, anchor: <char id> }
                        or absent when nothing is open }
@@ -4315,7 +4370,7 @@ selection inside that field, and the panel it is working in.
 Selection and panel are read from the sender's view state (§8.1).
 `editing` is not view state and is not in the view document: it is the
 field the sender has open right now, and it exists only in this message.
-`ui.focus` is a different thing, the bucket a canvas is focused on. A
+A panel's scope (`ui.panels.*.scope`) is a different thing: the bucket a canvas is drawn from. A
 receiver holds other people's
 presence in memory only. Presence is **never saved**: it is not written to
 the board document or to the receiver's view document. It is **never
@@ -4741,10 +4796,10 @@ it is resolved, so an explicit `null` means the root. Creating, moving
 or importing into a collapsed bucket expands it, or the thing you just
 made lands inside a folded card and appears to have vanished.
 
-`remove` purges deleted ids from the collapse sets in this browser's
-view document and clears the selection only if the selected node was
-among them. Text state needs no purge: it is `render.text` on the node
-itself.
+`emptyTrash` purges the emptied ids from the collapse sets and the
+selection in this browser's view document. `remove` purges nothing: a
+bucket in Trash keeps its folds, so restoring it brings them back. Text
+state needs no purge: it is `render.text` on the node itself.
 `insertAt` clamps rather than validating: out-of-range appends,
 fractions floor.
 
