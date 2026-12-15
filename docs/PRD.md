@@ -1011,7 +1011,13 @@ root carries the field and can never be given a value in it.
               "density":   { "enum":["comfortable","compact","titles"] },
               "scope":     { "$ref":"#/$defs/uuid" },
               "direction": { "enum":["outgoing","incoming","both"] },
-              "depth":     { "type":"integer","minimum":1 }
+              "depth":     { "type":"integer","minimum":1 },
+              "scroll":    { "type":"number","minimum":0 },
+              "rails":     { "type":"object", "additionalProperties": false,
+                             "properties": {
+                               "trash":   { "enum":["collapsed","expanded"] },
+                               "archive": { "enum":["collapsed","expanded"] } } },
+              "filterMode":{ "enum":["inherit","none"] }
             }
           }
         },
@@ -1033,7 +1039,8 @@ root carries the field and can never be given a value in it.
         "regex":         { "type":"boolean" },
         "caseSensitive": { "type":"boolean" },
         "scope":         { "enum":["both","title","body"] },
-        "hideNonMatching": { "type":"boolean" }
+        "hideNonMatching": { "type":"boolean" },
+        "active":        { "type":"boolean" }
       }
     },
     "layoutNode": { "oneOf":[{"$ref":"#/$defs/split"},
@@ -1073,6 +1080,102 @@ instance too, and the interface writes a fold to every panel of a kind
 the board.** The board schema keeps them in `$defs` because the view
 document (§8.1) and the workspace layout use them; the board document
 validates without them.
+
+**Every other stored document has a schema too.** They sit in the same
+`$defs`, so one file validates everything the product writes. Each one
+is `additionalProperties: false`, as the board is, so a field a document
+does not declare is a validation error rather than a silent loss.
+
+```jsonc
+{ // added to "$defs" above
+  "viewDocument": {                      // buckettree.view.<uuid>
+    "type":"object", "required":["version","board","ui"],
+    "additionalProperties": false,
+    "properties": {
+      "version": { "const": 1 },
+      "board":   { "$ref":"#/$defs/uuid" },
+      "ui":      { "$ref":"#/$defs/ui" },
+      "layout":  { "$ref":"#/$defs/layoutNode" },  // a board override
+      "share":   { "$ref":"#/$defs/share" },
+      "live":    { "$ref":"#/$defs/live" } } },
+  "share": {                             // the What travels toggles
+    "type":"object", "additionalProperties": false,
+    "properties": {
+      "collapse": {"type":"boolean"}, "density": {"type":"boolean"},
+      "filter":   {"type":"boolean"}, "scope":   {"type":"boolean"},
+      "camera":   {"type":"boolean"}, "archive": {"type":"boolean"},
+      "trash":    {"type":"boolean"} } },
+  "live": {                              // only while a session is open
+    "type":"object", "required":["room","key"],
+    "additionalProperties": false,
+    "properties": { "room": {"type":"string"}, "key": {"type":"string"} } },
+  "viewSlice": {                         // beside the board in a share link
+    "type":"object", "additionalProperties": false,
+    "properties": {
+      "collapsed": { "type":"array", "items":{"$ref":"#/$defs/uuid"} },
+      "density":   { "enum":["comfortable","compact","titles"] },
+      "filter":    { "$ref":"#/$defs/filter" },
+      "scope":     { "$ref":"#/$defs/uuid" },
+      "camera":    { "$ref":"#/$defs/worldRect" } } },
+  "worldRect": {                         // world units, not pixels
+    "type":"object", "required":["x","y","w","h"],
+    "additionalProperties": false,
+    "properties": { "x":{"type":"number"}, "y":{"type":"number"},
+                    "w":{"type":"number","exclusiveMinimum":0},
+                    "h":{"type":"number","exclusiveMinimum":0} } },
+  "workspace": {                         // buckettree.workspace
+    "type":"object",
+    "required":["version","tags","palettes","defaultPalette",
+                "layout","namedLayouts","bindings"],
+    "additionalProperties": false,
+    "properties": {
+      "version":        { "const": 1 },
+      "tags":           { "type":"array","items":{"$ref":"#/$defs/tag"} },
+      "palettes":       { "type":"array","items":{"$ref":"#/$defs/palette"} },
+      "defaultPalette": { "$ref":"#/$defs/uuid" },
+      "layout":         { "$ref":"#/$defs/layoutNode" },
+      "namedLayouts":   { "type":"array","items":{"$ref":"#/$defs/namedLayout"} },
+      "bindings":       { "type":"array","items":{"$ref":"#/$defs/binding"} },
+      "currentBoard":   { "$ref":"#/$defs/uuid" },
+      "presenceName":   { "type":"string" } } },
+  "namedLayout": {
+    "type":"object", "required":["id","name","layout","stamp"],
+    "additionalProperties": false,
+    "properties": { "id": {"$ref":"#/$defs/uuid"}, "name": {"type":"string"},
+                    "layout": {"$ref":"#/$defs/layoutNode"},
+                    "stamp": {"$ref":"#/$defs/stamp"},
+                    "removed": {"type":"boolean"} } },
+  "binding": {                           // only actions the user rebound
+    "type":"object", "required":["action","chord","stamp"],
+    "additionalProperties": false,
+    "properties": { "action": {"type":"string"},
+                    "chord":  {"oneOf":[{"type":"string"},{"type":"null"}]},
+                    "stamp":  {"$ref":"#/$defs/stamp"} } },  // null = unassigned
+  "index": {                             // buckettree.index
+    "type":"object", "required":["version","boards"],
+    "additionalProperties": false,
+    "properties": { "version": { "const": 1 },
+                    "boards":  { "type":"array",
+                                 "items":{"$ref":"#/$defs/indexEntry"} } } },
+  "indexEntry": {
+    "type":"object", "required":["id","title","updated","count","lastWrite"],
+    "additionalProperties": false,
+    "properties": { "id": {"$ref":"#/$defs/uuid"}, "title": {"type":"string"},
+                    "updated": {"type":"integer","minimum":0},
+                    "count": {"type":"integer","minimum":0},
+                    "lastWrite": {"enum":["ok","failed"]},
+                    "unreadable": {"type":"boolean"} } },
+  "checkpoint": {                        // buckettree.ckpt.<board>.<n>
+    "type":"object", "required":["version","board","name","at","document"],
+    "additionalProperties": false,
+    "properties": { "version": { "const": 1 },
+                    "board": {"$ref":"#/$defs/uuid"},
+                    "name":  {"type":"string"},
+                    "at":    {"type":"integer","minimum":0},
+                    "cause": {"type":"string"},   // set on an automatic one
+                    "document": { "$ref":"#" } } } // a whole board document
+}
+```
 
 `filter` and `activePalette` are deliberately single. One query object
 rendered by all of a person's views is the design, and it is that
@@ -2630,6 +2733,9 @@ debounce.
 must be recomputed to draw it. A switcher that opened three documents to
 list three rows would make switching cost more than editing.
 
+The index key holds `{ version, boards: [ entry … ] }` (schema in §8.9),
+one entry per board:
+
 ```
  id        the board's root uuid — the key into board.<uuid>
  title     the root node's title, COPIED, and rewritten on rename
@@ -2638,6 +2744,8 @@ list three rows would make switching cost more than editing.
  lastWrite "ok" | "failed" — set when a write throws, cleared when
            one succeeds, so a board that failed can be marked
            without opening it
+ unreadable set when the stored board could not be read (§9.6),
+           so the switcher lists it as "Unreadable board"
 ```
 
 `title` and `count` are copies and can therefore go stale. That is
@@ -2860,11 +2968,19 @@ Deeper undo would not do it either, because undo is linear and cannot
 express "the state I was happy with on Tuesday".
 
 **States.** With none yet: *"No snapshots. A snapshot is a named copy
-that survives a refresh — undo does not."* At the cap of ten,
+that survives a refresh — undo does not."* At the cap of ten per board,
 snapshotting names the one it will remove rather than silently evicting
 it. With storage full the button disables and points at freeing space.
-Restoring a board whose palette entries or tags no longer exist raises
-the standard dangling-reference banner.
+
+**A checkpoint holds the board document only**, with its travelling tags
+and palettes, and no view state: how you looked at the board is not
+what you go back to. A snapshot you take is named *"Snapshot <date>
+<time>"*, and the name can be edited in place. An automatic snapshot, from
+the *Snapshot first* box of a restore, a merge or a Replace, or from the
+board switch offer, is named for its cause: *"Before merge of
+rules-export.json"*. Restoring re-adds missing tags and palette entries to
+the library, as opening a file does; a reference that is still missing
+raises the standard dangling-reference banner.
 
 #### When a write fails
 
@@ -3065,7 +3181,12 @@ travelled, a recipient would inherit your sharing preferences.
 **Camera means a stored world-space rectangle refitted to the
 recipient's viewport**, never raw zoom and pan. Their screen is not your
 screen, so "this region, at this framing" survives and "pixel 24,24"
-does not.
+does not. The slice carries `{x, y, w, h}` in world units: the rectangle
+the sender's target canvas shows (`worldRect`, §8.9). The recipient sets
+zoom to the smaller of its viewport's width over `w` and height over
+`h`, clamped to 0.15–3, and pans so the rectangle's centre sits at the
+viewport's centre. The result is written to its own `ui` camera as
+`zoom`, `panX` and `panY`.
 
 A link that arrives with anything non-default shows a dismissible bar
 naming every difference — *"Shared view: filtered to 6 of 84 · 12
@@ -3220,7 +3341,10 @@ the thing being removed.
 The dialog states the reason rather than only the consequence, and
 counts what is in the board's own Trash separately, because a user who
 deleted three buckets this morning is entitled to know they go too.
-`Download it first` is offered rather than required. Duplicating mints a
+`Download it first` is offered rather than required. Deleting removes
+the board key, its view key, its checkpoints and its index entry, and it
+leaves any live session first; a stray key would cost quota that every
+other board shares. Duplicating mints a
 new root uuid and therefore a new identity, copying everything including
 Trash and Archive.
 
@@ -3361,8 +3485,10 @@ because each peer edits its own copy.
     filtered, hiding most of its content, is indistinguishable
     from data loss, and that is the worst possible first
     impression for a feature whose promise is "your work is still
-    here". The query text and toggles restore, so re-running it is
-    one keystroke.
+    here". The query restores with `active: false`: the box shows
+    the kept text in grey with "Enter to apply", nothing dims, and
+    Enter in the box applies it. After that, Enter selects the
+    matches, as in §9.3.
 
  ⑤ WHAT AN AGENT SEES INSTEAD
     BT.help() for the API, BT.outline() for the tree as indented
