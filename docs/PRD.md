@@ -145,9 +145,9 @@ their own obsolescence.
 | **active panel** | the one panel that has the keyboard, marked with a 2px accent. |
 | **target canvas** | the canvas that a control outside any panel acts on: the active panel if it is a canvas, otherwise the canvas that was active last. The toolbar's zoom, Fit, Reset view and density, the `F` key, a click on an outline row and a share link's view items all act on it. |
 | **editing** | a bucket's title or body open as a text field. In this document "focus" means only keyboard focus inside a text field or a control. |
-| **stamp** | `[ts, replicaId]` on one field or definition: who wrote it and when (§10, STAMP). |
+| **stamp** | `[tick, replicaId]` on one field or definition: who wrote it, and in what order (§10, STAMP). A tick is a counter, never a time. |
 | **edge** | a bucket's place: its parent and its fractional index among its siblings, merged as one fact (§10). |
-| **counter**, **rank** | an edge's counter is one more than the highest the writer has seen on that bucket. An edge's rank is (counter, ts, replicaId), compared in that order (§10, LATER-EDGE). |
+| **counter**, **rank** | an edge's counter is one more than the highest the writer has seen on that bucket. An edge's rank is (counter, tick, replicaId), compared in that order (§10, LATER-EDGE). |
 | **fractional index** | a string key that sorts between its neighbours, so an insertion never renumbers a sibling (§10). |
 | **tombstone** | a character erased during a live session, kept so later inserts can still find their place (§10). Never stored in a board. |
 | **view document** | this browser's private document for one board: view state, a layout override, share toggles and a live session key (§8.1). Never merged, never sent. |
@@ -343,9 +343,10 @@ The application's contract is with a browser, so it is tested in one.
             every order. A property test: merge is commutative,
             associative and idempotent over random operation orders
             with repeats, the deletion rule included (three copies,
-            every merge order, one board), and a clock skew of
-            ±30 min on any 2 of 3 replicas still loses no edit that
-            a replica had seen (STAMP). The board hash: two
+            every merge order, one board), and a wall clock set
+            to any time, even days off, on any 2 of 3 replicas
+            still loses no edit that a replica had seen, and changes
+            no winner (STAMP). The board hash: two
             replicas that hold the same board compute the same
             hash, and two equal stamps with different values give
             different hashes. Milliseconds, no browser.
@@ -366,8 +367,8 @@ The application's contract is with a browser, so it is tested in one.
             boards differ with equal seqs re-sync within 20 s and
             agree on strings and character ids. A peer away for 40 s
             gets the kept operations on reconnect; one away for
-            6 min re-syncs. Peers 4 min apart work; a peer 6 min off
-            is refused at HELLO with the clock message. A joiner's
+            6 min re-syncs. Peers whose clocks are 6 min or 3 days apart
+            work exactly as peers with equal clocks. A joiner's
             newer offline title reaches the others.
 ```
 
@@ -403,11 +404,10 @@ that one place.
 | presence | at most every 100 ms, heartbeat 2 s, fade 10 s, removed 30 s | §10 *Presence* |
 | delivery | acknowledge within 500 ms of receipt, re-send after 2 s, digest every 10 s | §10 *What is sent* |
 | kept operations | per peer, until acknowledged, left, or 5 min old | §10 *What is sent* |
-| clock offset at HELLO | at most 5 min between any two peers | §10 *What is sent* |
 | held delete | trashed by the same peer less than 10 s before | §10 *What is sent* |
 | snapshot | 16 KB chunks, join timeout 20 s | §10 *What is sent* |
 | live message | at most 1 MB | §10 *Security* |
-| future stamp limit | 1 hour ahead of max(the receiver's clock, seen), live only | §10 *Security* |
+| tick jump limit | 1,000,000 above `seen`, live only | §10 *Security* |
 | regular expression | 200 ms per evaluation | §9.3 *Filtering* |
 
 
@@ -446,9 +446,9 @@ named **roots**.
   "palettes": [ /* … each entry and name stamped */ ],
   "activePalette": "…",
   "tags":     [ /* … each definition stamped */ ],
-  "meta":     { "activePalette": [1755400000000, "019f8c-a3e1"] },
+  "meta":     { "activePalette": [1, "019f8c-a3e1"] },
   "deleted":  [ { "id": "019f…-e5",    // emptied from Trash, forever
-                  "rank": { "counter": 4, "ts": 1755400050000,
+                  "rank": { "counter": 4, "tick": 12,
                             "replicaId": "019f8c-a3e1" } } ],
   "rootsOmitted": [ "trash" ]       // only in an export that left a root out
 }
@@ -515,17 +515,17 @@ A node carries `id`, `title`, `body`, `children`, `tags`, an optional
     "color":       "reject",     // a PALETTE KEY, never a hex
     "tintSubtree": true,
     "removedFrom": { "parentId": "…-a1", "index": 3,
-                     "at": 1755400000000,
+                     "at": 1,
                      "promotedChildren": ["…-c3","…-d4"] }
   },
 
   "meta": {                      // NEVER omitted, initialised at birth
-    "title":  [1755400000000, "019f8c-a3e1"],
-    "body":   [1755400012000, "019f8c-a3e1"],
-    "tags":   [1755400020000, "019f8c-a3e1"],   // the set, as one field
-    "render": { "color": [1755400031000, "019f8c-b7f2"] },
+    "title":  [1, "019f8c-a3e1"],
+    "body":   [3, "019f8c-a3e1"],
+    "tags":   [4, "019f8c-a3e1"],   // the set, as one field
+    "render": { "color": [6, "019f8c-b7f2"] },
     "edge":   { "parent": "…-a1", "counter": 7,
-                "ts": 1755400044000, "replicaId": "019f8c-a3e1",
+                "tick": 9, "replicaId": "019f8c-a3e1",
                 "index": "a0V" }   // FRACTIONAL, a string
   }
 }
@@ -975,11 +975,11 @@ root carries the field and can never be given a value in it.
                    "pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
     "replicaId": { "type":"string", "minLength":1 },
     "rank": {
-      "type":"object", "required":["counter","ts","replicaId"],
+      "type":"object", "required":["counter","tick","replicaId"],
       "additionalProperties": false,
       "properties": {
         "counter":   { "type":"integer","minimum":0 },
-        "ts":        { "type":"integer","minimum":0 },
+        "tick":        { "type":"integer","minimum":0 },
         "replicaId": { "$ref":"#/$defs/replicaId" } } },
     "stamp": {
       "type":"array", "minItems":2, "maxItems":2,
@@ -1034,13 +1034,13 @@ root carries the field and can never be given a value in it.
                     "additionalProperties":{ "$ref":"#/$defs/stamp" } },
         "edge": {
           "type":"object",
-          "required":["parent","counter","ts","replicaId","index"],
+          "required":["parent","counter","tick","replicaId","index"],
           "additionalProperties": false,
           "properties": {
             "parent":    { "oneOf":[{"$ref":"#/$defs/uuid"},
                                     {"type":"null"}] },
             "counter":   { "type":"integer","minimum":0 },
-            "ts":        { "type":"integer","minimum":0 },
+            "tick":        { "type":"integer","minimum":0 },
             "replicaId": { "$ref":"#/$defs/replicaId" },
             "index":     { "type":"string","minLength":1 }
           }
@@ -4288,32 +4288,45 @@ the part of the document that is a specification rather than a
 description. It reads only the two documents. No log, no base, no clock
 sync.
 
-**A stamp is `[ts, replicaId]`.** `ts` is milliseconds since the epoch;
-`replicaId` is the writing replica's id. A replica makes every new stamp
-with one rule, so that a write never runs behind what it has seen:
+**A stamp is `[tick, replicaId]`.** `tick` is a whole number that only
+counts; `replicaId` is the writing replica's id. A replica makes every new
+stamp with one rule: each edit's stamp is one more than the highest tick
+this browser has seen.
 
 ```
  STAMP()                         -- a new stamp for a local write
-   seen ← the highest ts in any stamp this replica has read or
+   seen ← the highest tick in any stamp this replica has read or
           written: loaded, merged, received live, or its own
-   ts   ← max(the wall clock now, seen + 1)
-   return [ts, this replicaId]
+   tick ← seen + 1
+   return [tick, this replicaId]
 ```
 
-This is a hybrid logical clock, reduced to the one property this merge
-needs: **a write made after seeing another write always outranks it,
-whatever the two wall clocks say.** `seen` lives in memory and is rebuilt
-on load from the highest `ts` in the workspace and in every document this
-tab has loaded, so it needs no storage of its own. The workspace counts
-because a tag or palette edit is a library edit: after a clock is set
-back, a rename on a board with old stamps must still outrank the
-library's last rename. Every stamp in the product comes from STAMP(): fields, definitions,
-`activePalette`, edges and the characters of the text merge.
+This is a counter-only stamp, the same approach as Automerge and Yjs
+([Automerge, *Conflicts*](https://automerge.org/docs/reference/documents/conflicts/):
+the winner is decided by the operation's id, "not a wall clock time";
+[Yjs internals](https://github.com/yjs/yjs/blob/main/INTERNALS.md): ids are a
+client and a counter). It has the one property this merge needs: **a write
+made after seeing another write always outranks it, and the time on any
+computer never changes who wins.** The merge only needs some total order
+that every replica computes the same way
+([Kleppmann et al., *A highly-available move operation for replicated trees*](https://martin.kleppmann.com/papers/move-op.pdf)).
+`seen` lives in memory and is rebuilt on load from the highest `tick` in
+the workspace and in every document this tab has loaded, so it needs no
+storage of its own. The workspace counts because a tag or palette edit is
+a library edit: a rename made on a board with high ticks must still
+outrank the library's last rename. Every stamp in the product comes from
+STAMP(): fields, definitions, `activePalette`, edges and the characters of
+the text merge.
+
+**Wall time is for display only.** The words "edited 2 min ago" use the
+time on the computer that shows them. No rule in this document reads a
+wall-clock time to choose a winner, to refuse an operation or to refuse
+a person.
 
 ```
  LATER(a, b)                       -- total order over stamps
-   if a.ts   ≠ b.ts   → the greater ts
-   if a.ts   = b.ts   → the greater replicaId, compared as a
+   if a.tick ≠ b.tick → the greater tick
+   if a.tick = b.tick → the greater replicaId, compared as a
                         byte string, not as a number
 ```
 
@@ -4324,16 +4337,17 @@ as bytes rather than numerically matters because a replicaId is a
 string; numeric comparison would order `"10"` before `"9"` on one side
 and not the other if either ever coerced.
 
-Clocks are not trusted to be synchronised, only to be roughly right.
-The rejected alternative used the raw wall clock. Then a replica whose
-clock runs behind loses every conflict for the whole skew window: Dana's
-clock is three minutes fast, she sets a colour at 10:00, Sam changes it
-at 10:01 after seeing hers, and Dana's value wins on every peer with no
-notice. Sam's undo of his own edit would lose the same way. With
-STAMP(), the wall clock decides only between two writes that did not see
-each other, which costs at most one edit and the merge notice names it.
-Structure is protected by the counter below, which does not read the
-clock at all.
+Clocks are not read at all. The rejected alternatives used wall time:
+the raw wall clock, then a hybrid of wall time and a counter. Both let a
+computer whose clock is far ahead win every conflict it touches until real
+time catches up: Dana's clock is three days fast, she sets a colour,
+Sam changes it a minute later after seeing hers, and with the raw wall
+clock her value wins on every peer with no notice. With the hybrid, her
+far-ahead time is carried into every concurrent conflict she is part of. With a counter, Sam's edit
+carries a higher tick than anything he had seen, so it wins. Between two
+writes that did not see each other, the higher tick wins, and a tie goes
+to the greater replicaId. That costs at most one edit, and the merge
+notice names it. Structure is protected by the counter below.
 
 **Fields merge independently.** Each of `title`, `body`, `tags` and each
 key of `render` carries its own stamp, so two people editing different
@@ -4355,7 +4369,7 @@ the same bucket at once keeps one person's set.
 **Every rule is symmetric**, so MERGE-FIELD(a, b) and MERGE-FIELD(b, a)
 give the same result, and two peers that merge each other's copies reach
 the same board. Equal stamps with different values cannot come from two
-correct replicas, because STAMP() never reuses a `ts` for one replica; the
+correct replicas, because STAMP() never reuses a `tick` for one replica; the
 rule exists so that a hand-edited file still converges. A field with a
 stamp on neither side does not occur: every bucket is stamped for
 `title`, `body` and `tags` when it is born (§8.9 requires the stamps). The
@@ -4417,21 +4431,21 @@ a new parent at a new position is one act, and splitting it would let a
 merge invent a placement neither person made.
 
 ```
- edge = { parent, counter, ts, replicaId, index }
+ edge = { parent, counter, tick, replicaId, index }
 
  LATER-EDGE(a, b)
    if a.counter ≠ b.counter → the greater counter
-   if a.ts      ≠ b.ts      → the greater ts
+   if a.tick    ≠ b.tick    → the greater tick
    otherwise                → the greater replicaId, as bytes
 ```
 
-`counter` leads because it is causal where the clock is not. **Rank is
+`counter` leads because it is causal. Neither it nor `tick` is a time. **Rank is
 therefore not time**: an edge with a higher counter can be older by the
-clock, and "the higher-ranked edge" below never means "the newer one".
+wall clock, and "the higher-ranked edge" below never means "the newer one".
 A replica
 sets a moved bucket's counter to **one more than the highest counter it
 has ever seen on that bucket**, so a move made after seeing someone
-else's move always outranks it, whatever the two clocks say. `ts` and
+else's move always outranks it, whatever the two clocks say. `tick` and
 `replicaId` only ever break a tie between two genuinely concurrent
 moves.
 
@@ -4471,16 +4485,16 @@ lies between two siblings with equal keys, or `before` is not lower than
 sibling, and every later sibling with that same key, to fresh keys
 strictly between `before` and the next strictly greater key (or the
 highest bound). Each re-key is a new edge for that sibling, with the same
-parent and **the same counter**, and a new `ts` from STAMP(), written by
+parent and **the same counter**, and a new `tick` from STAMP(), written by
 the same gesture and in the same undo entry. Then GENERATE runs between
 `before` and the re-keyed sibling. The drop indicator showed the drop as
 legal, and this keeps it legal. **A re-key never outranks a real move.**
-It beats only the sibling's own edge at that counter, by `ts`. A
+It beats only the sibling's own edge at that counter, by `tick`. A
 concurrent move of that sibling by someone else raises the counter, so
 it always wins, and the re-key is lost with no effect on anyone's work:
 the new bucket keeps its key, which is still between its neighbours. The
 rejected rule raised the counter on a re-key. Then a re-key and a
-concurrent move had the same counter, the clock decided, and Sam's move
+concurrent move had the same counter, the tick decided, and Sam's move
 of the sibling could be undone by Dana's drop next to it, with no notice
 and with Sam's own undo then skipping it. The
 rejected alternative, a replica-unique suffix on every key, prevents
@@ -4778,16 +4792,16 @@ save panel does for a path that cannot carry a board:
 about the board:
 
 ```
- FIELD   { bucket, field, value?, stamp: [ts, replicaId] }
+ FIELD   { bucket, field, value?, stamp: [tick, replicaId] }
          each key of render, and tags (the whole set). No value
          means a clear (§10, MERGE-FIELD). Title and body travel
          as TEXT, never as FIELD (below)
- EDGE    { bucket, edge: { parent, counter, ts, replicaId, index },
+ EDGE    { bucket, edge: { parent, counter, tick, replicaId, index },
            node? }
          create · move · reorder · trash · restore · archive. A
          create carries `node`: the new bucket's fields and stamps,
          with no children. A bucket is born only this way
- DEF     { list, id, value, stamp: [ts, replicaId] }
+ DEF     { list, id, value, stamp: [tick, replicaId] }
          one palette (its name), one palette entry, one tag
          definition, or activePalette; removal is removed: true
  DELETE  { entries: [ { id, rank } … ] }
@@ -4856,7 +4870,7 @@ notice.
 **The board hash** is SHA-256 over the canonical JSON (keys sorted, no
 whitespace, UTF-8) of four sorted lists: every field as `[bucket id,
 field name, stamp, SHA-256 of the value's canonical JSON]`, every edge
-as `[bucket id, parent, counter, ts, replicaId, index]`, every
+as `[bucket id, parent, counter, tick, replicaId, index]`, every
 `deleted` entry, and every definition as `[list, id, stamp, SHA-256 of
 its value]`. It includes the value hashes because two equal stamps with
 different values would otherwise hash the same. Two builds that compute
@@ -4864,16 +4878,11 @@ it differently re-sync every 10 s forever, so the input is part of the
 requirement.
 
 **Every new link starts with HELLO.** When a pair link opens, each side
-sends `{ format, clock }` first: the board format version (§9.6, *A
-board saved by a different version*) and its wall clock in epoch ms.
-Each side takes the other's offset as `their clock − my clock`, less
-half the round trip. A link whose formats differ is closed, and the
+sends `{ format }` first: the board format version (§9.6, *A board saved
+by a different version*). A link whose formats differ is closed, and the
 joiner sees *"Dana's browser runs a different version of the app
-(format 2). Update the page to join."* A link whose offset is more than
-5 minutes is closed too, and the browser whose clock is wrong is told,
-on both sides: *"Your computer's clock is 40 minutes off from Dana's.
-Fix the clock to join."* The 1-hour limit below is then never reached
-by honest peers, because every pair in the mesh was checked.
+(format 2). Update the page to join."* The time on a computer is never
+sent and never checked, so a wrong clock cannot stop anyone from joining.
 
 Presence is the one exception: it goes on its own unordered, unreliable
 channel, because a late presence update is useless (*Presence*, below).
@@ -4919,7 +4928,7 @@ detect it.
 Edge counters behave better live than on exchange. A peer sees the other
 moves as they happen, so "one more than the highest counter seen" almost
 always outranks the move just made by someone else. Two moves rank by
-clock only when they are truly at the same moment.
+tick only when neither person had seen the other's move.
 
 **A late joiner gets a full snapshot, then the stream.** The joiner asks
 any one peer for its whole board document, the same document a file
@@ -5111,7 +5120,7 @@ different character ids.
 ```
  CHAR    { id: [replicaId, counter], after: <char id | START>,
            ch, deleted: false }
-         every insert and erase is sent with a ts from STAMP(),
+         every insert and erase is sent with a tick from STAMP(),
          as a field stamp is
 
  INSERT  new char with a fresh id, placed after its left neighbour
@@ -5135,8 +5144,8 @@ get ids that every peer derives in the same way:
 
 ```
  DERIVED ID of the character at position p (1, 2, 3 …) of a field
- whose stamp is [ts, r]:
-   id     = [ "pre:" + ts + ":" + r, p ]
+ whose stamp is [tick, r]:
+   id     = [ "pre:" + tick + ":" + r, p ]
    after  = the derived id at p − 1, or START for p = 1
 ```
 
@@ -5150,7 +5159,7 @@ put it. Only characters typed during the session carry metadata.
 **The stored JSON stays readable.** A save writes the field as a plain
 string, as outside a session, so a file exported in the middle of a session
 merges normally elsewhere. The stamp it writes is **the same on every
-peer**: `[ts, replicaId]` of the LATER of all the field's character
+peer**: `[tick, replicaId]` of the LATER of all the field's character
 operations. Two peers that have applied the same operations therefore hold
 the same value under the same stamp, which is what the derived ids above
 need in the next session. The rejected alternative, a fresh stamp from
@@ -5418,16 +5427,12 @@ text and every live operation. Every string from them is rendered as
 text, never as markup. Every incoming document and operation is checked
 against the schema (§8.9) before it is applied; one that fails is dropped
 and counted in the status bar: *"1 change from Sam was refused."* A live
-message is at most 1 MB. A live stamp or edge `ts` more than one hour
-ahead of `max(the receiver's own clock, seen)` is refused, so one wrong
-clock cannot push every later stamp far into the future through STAMP().
-It is measured against `seen` too, so a stamp that honest peers carried
-forward through STAMP() is never refused; the HELLO check above keeps
-every pair within 5 minutes. **A file or a share link is never refused
-for its clock.** It opens, and a bar states the skew: *"This file has
-changes stamped 65 minutes ahead of this computer's clock. Check the
-clock."* A board saved from a fast peer must stay readable on a slow
-computer. An integer above
+message is at most 1 MB. A live stamp or edge `tick` more than 1,000,000
+above `seen` is refused, so one faulty browser cannot push every later
+tick towards the largest exact integer. The limit is a proposal (see the
+open questions of *Live co-editing*). **A file or a share link is never
+refused for its ticks.** It opens whatever its ticks are.
+A tick or counter above
 2^53 − 1 is refused, because it cannot be compared exactly. A shared link
 is a way in for injected script, and these checks are where it stops.
 
@@ -5455,6 +5460,11 @@ one with a new link. Names are typed by each person and are not checked.
   it slow down, and what replaces it then.
 - **Memory per character** typed in a session, before the 4 KB budget is
   tested against real typing.
+- **How far a live tick may jump.** A tick more than 1,000,000 above the
+  highest one this browser has seen is refused, so one faulty browser
+  cannot push every later tick to the largest exact integer. The number
+  is a proposal, not a measured value. Whether to refuse or to accept and
+  warn is not decided.
 - **Who runs the relay,** and how a team can point the page at its own.
 - **Agents in a session.** Whether an agent driving `window.BT` in its own
   browser joins as a peer with its own presence.
