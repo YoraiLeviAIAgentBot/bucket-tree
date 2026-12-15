@@ -2476,6 +2476,9 @@ what was expected: a node, an array of nodes, or a board.
  └─────────────────────────────┘
 ```
 
+Titles compare with the platform's locale collator, at base sensitivity
+and with numeric order, so *Rule 9* sorts before *Rule 10*. Empty titles
+sort last in both directions. *Most children* counts direct children.
 Sorting by creation is a plain string sort over ids, which is why the id
 generator's monotonic counter matters. `sortChildren` sorts ascending
 unless told otherwise, which is why "Most children" is the one menu
@@ -2490,6 +2493,15 @@ interleave them among the rest in an order nobody asked for.
 
 With fewer than two children the menu is **disabled with a reason**
 rather than absent, so its position stays learnable.
+
+**Two people sorting one container at once** each write one edge per
+child, and each child resolves on its own by LATER-EDGE, so the result
+can mix the two orders. That is stated rather than hidden: the merge
+raises one notice for the container, *"Dana and you sorted Accepted at
+the same time; the order mixes both.  [ Sort again ]"*, never one toast
+per bucket. The rejected alternative grouped a sort's edges so that one
+whole sort wins. It adds a field to every edge for a case that needs two
+people sorting one container in the same second.
 
 #### Restoring from Trash
 
@@ -3876,6 +3888,22 @@ Two replicas inserting concurrently at the same place can generate the
 uuid, which is unique by construction, so sibling order is total on both
 sides without any coordination.
 
+**Equal keys are rebalanced when someone inserts between them.**
+GENERATE needs `before` lower than `after`. When the gap a drop names
+lies between two siblings with equal keys, or `before` is not lower than
+`after` for any other reason, the writer first re-keys the right-hand
+sibling, and every later sibling with that same key, to fresh keys
+strictly between `before` and the next strictly greater key (or the
+highest bound). Each re-key is a new edge for that sibling, with the same
+parent and a counter one higher, written by the same gesture and in the
+same undo entry. Then GENERATE runs between `before` and the re-keyed
+sibling. The drop indicator showed the drop as legal, and this keeps it
+legal. A concurrent move of a re-keyed sibling by someone else wins or
+loses by LATER-EDGE like any move, and no bucket is lost either way. The
+rejected alternative, a replica-unique suffix on every key, prevents
+equal keys but lengthens every key on every board, to fix a case that
+needs two people inserting at one spot at one moment.
+
 **Cycles are resolved at render time and the stored document is not
 modified.** A merge can produce A inside B and B inside A, because each
 move was legal where it was made.
@@ -3885,13 +3913,16 @@ move was legal where it was made.
     a cycle is a property of the SET of edges, not of any one.
  2  Walk from each root. Any bucket not reached is in a cycle or
     hangs off one.
- 3  For each cycle, take the edge whose LATER-EDGE rank is
-    HIGHEST and do not follow it. Usually that is the most
-    recent move, but rank is counter first, not time.
- 4  The bucket that edge points FROM reattaches to the nearest
-    ancestor named by the SUPPRESSED edge that is itself
-    reachable; if the walk finds none, it reattaches to the root
-    of the document it was found in.
+ 3  Take the cycles one at a time, in ascending order of the
+    smallest bucket id in each. In a cycle, take the edge whose
+    LATER-EDGE rank is HIGHEST and do not follow it. Usually that
+    is the most recent move, but rank is counter first, not time.
+    Walk again after each suppression, because one suppression
+    can break more than one cycle.
+ 4  The bucket whose edge is suppressed reattaches at the top
+    level of the primary root. Every bucket in a cycle is
+    unreachable from every root, so no bucket along the
+    suppressed edge could hold it.
  5  Its position among its new siblings is its own index, sorted
     by the same (index, id) rule as everyone else.
 ```
@@ -3899,7 +3930,7 @@ move was legal where it was made.
 Step 3 suppresses the highest-ranked edge rather than the lowest so that
 the **established structure survives** and one person's move, usually
 the most recent, is the one discarded — which matches the honest limit already stated and
-is the outcome a user can reason about. Step 4's fallback to a root is
+is the outcome a user can reason about. Step 4's placement at the primary root is
 what guarantees the property that matters most: **no bucket is ever
 unreachable.** A node hidden inside a cycle is a node the board does not
 render and the user cannot find, which is precisely the failure measured
@@ -3908,6 +3939,11 @@ in the flat-map experiment.
 Because suppression is render-time, restoring the missing edge later
 requires no repair pass: the next move writes a new edge with a higher
 counter and the cycle simply stops existing.
+
+**Every read uses the rendered tree.** `parent`, `ancestors`, `depth`,
+`path`, `outline`, `count`, the filter and the never-into-your-own-subtree
+check all read the tree as rendered, after this repair. A walk over the
+stored edges could loop forever on a cycle.
 
 ### After a merge, the user is told what it cost
 
@@ -4543,7 +4579,9 @@ overruled while they watch:
                  suppressed is told, as for two moves of one bucket.
 ```
 
-The toast and the bar follow the surface rule in §9.10. A toast is for
+Toasts from one remote gesture are combined: a person who moved six
+buckets causes one toast, never six. The toast and the bar follow the
+surface rule in §9.10. A toast is for
 something that happened and may need undoing; a bar is for a condition
 that is still true, such as editing a bucket that is now in Trash.
 
