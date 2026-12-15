@@ -1890,6 +1890,11 @@ silently destroys the folding you set up.
 
 An unparseable regular expression keeps the last valid result set on
 screen, tints the input border and prints the parse error underneath.
+**A regular expression runs off the page's main thread, with a 200 ms
+limit per evaluation.** On timeout the filter keeps the last result set
+and prints *"pattern too slow"*. A pattern comes from the person typing,
+or from a shared link's filter, and one slow pattern must not freeze the
+page.
 Rendering "0 matches" for a pattern still being typed is
 indistinguishable from a pattern that genuinely matches nothing, and it
 makes a user think their data is gone.
@@ -3675,7 +3680,9 @@ need no log, no server, no causal delivery and no base snapshot. That is
 the family available here, and it is why every node carries `meta`. The
 same property is what lets a live session run without a server that holds
 the board: each operation carries its own metadata, so a peer can merge it
-on arrival, in any order, with nothing else to consult. The relay a live
+on arrival, in any order, with nothing else to consult. (An operation for
+a bucket that has not arrived yet waits for it; *Delivery*, in *Live
+co-editing*.) The relay a live
 session uses only introduces browsers; the merge never reads it.
 
 **The document format comes first, and the live-window mechanism is
@@ -4106,11 +4113,15 @@ save panel does for a path that cannot carry a board:
 about the board:
 
 ```
- FIELD   { bucket, field, value, stamp: [ts, replicaId] }
-         title, body (see the text merge below for typing),
-         each key of render, tags (the whole set)
- EDGE    { bucket, edge: { parent, counter, ts, replicaId, index } }
-         create · move · reorder · trash · restore · archive
+ FIELD   { bucket, field, value?, stamp: [ts, replicaId] }
+         each key of render, tags (the whole set), and title or
+         body outside a session's text merge (below). No value
+         means a clear (§10, MERGE-FIELD)
+ EDGE    { bucket, edge: { parent, counter, ts, replicaId, index },
+           node? }
+         create · move · reorder · trash · restore · archive. A
+         create carries `node`: the new bucket's fields and stamps,
+         with no children. A bucket is born only this way
  DEF     { list, id, value, stamp: [ts, replicaId] }
          one palette (its name), one palette entry, one tag
          definition, or activePalette; removal is removed: true
@@ -4124,7 +4135,41 @@ about the board:
 A receiving peer applies each one with MERGE-FIELD or LATER-EDGE, or for
 DELETE by adding the entries to `deleted` and applying the deletion rule
 (*A deletion wins over what its emptier had seen*, above), exactly as if
-it had come inside a file.
+it had come inside a file. Those rules are order-free and repeat-safe: an
+operation that arrives twice, or after a newer one, changes nothing. The
+result never depends on the order of arrival. But every operation must
+arrive, so the channel follows five delivery rules:
+
+```
+ DELIVERY
+ 1 RELIABLE, IN ORDER PER SENDER. Data channels are opened reliable
+   and ordered. Each operation carries [replicaId, seq]; seq counts
+   up by one per operation this browser sends in the session.
+ 2 ACKNOWLEDGE AND RE-SEND. A receiver acknowledges, per sender, the
+   highest seq it holds with no gap, at most every 500 ms. A sender
+   keeps each operation until every present peer has acknowledged
+   it, and re-sends what is unacknowledged after 2 s and on every
+   reconnect.
+ 3 BUFFER WHAT CANNOT BE PLACED YET. An operation that names a bucket
+   or a character this peer does not have waits in a pending buffer,
+   and is applied when that bucket or character arrives. FIELD, TEXT
+   and a move never create a bucket by themselves.
+ 4 FORWARD. A peer passes each operation it receives to the peers
+   that have not acknowledged it from that sender, so one failed
+   pair link does not cut a peer off. Repeats are harmless.
+ 5 ANTI-ENTROPY. Every 10 s each pair swaps a digest: per sender, the
+   highest seq held, and one hash over every stamp and edge rank on
+   the board. A seq gap is filled by rule 2. A hash that still
+   differs when the seqs agree starts a re-sync: the two peers swap
+   their board documents and merge them, as on joining. An operation
+   still pending after a re-sync names something no peer has; it is
+   dropped and counted (Security).
+```
+
+Presence is the one exception: it goes on its own unordered, unreliable
+channel, because a late presence update is useless (*Presence*, below).
+When a pair link is missing, both peers show *"not connected to Dana"*
+beside her name; her edits still arrive through rule 4.
 
 **A peer cannot hard-delete a bucket that is not in Trash.** The deletion
 rule removes a bucket only where the receiver's merged board has it in
@@ -4134,13 +4179,15 @@ the bucket back from the next merge. So every hard delete, from any peer
 or any file, passes through Trash first, where every copy can see it and
 anyone can restore it. The rejected alternative applied a DELETE to any
 id it named: one buggy or hostile peer could then remove every bucket on
-every copy, with no Trash step and no undo. Those rules are already order-free and
-repeat-safe: an operation that arrives twice, or after a newer one, changes
-nothing. So the channel needs no ordering guarantee and no
-acknowledgement. **Live editing is the existing merge, run continuously.**
-The rejected alternative was a separate live protocol with its own
-ordering. It would be a second definition of "what the board is" that
-could disagree with the first.
+every copy, with no Trash step and no undo. **Live editing is the existing merge, run continuously**, over a
+delivery layer whose only job is that every operation arrives. One
+rejected alternative was a separate live protocol whose ordering decided
+the result. It would be a second definition of "what the board is" that
+could disagree with the first. The other trusted the channel with no
+acknowledgement and no repair: one lost operation, an operation for a
+bucket whose create had not arrived, or one failed pair link in the mesh
+left two peers different for the rest of the session, with nothing to
+detect it.
 
 Edge counters behave better live than on exchange. A peer sees the other
 moves as they happen, so "one more than the highest counter seen" almost
@@ -4157,7 +4204,14 @@ sequences** of every field that has character data in this session
 them, a buffered TEXT operation names a character id that the joiner's
 plain string does not have, and it could not be placed. The joiner
 buffers operations from the other peers until the snapshot is merged,
-then applies the buffer. Order does not matter, for the reason above.
+then applies the buffer by the delivery rules above.
+
+**The snapshot travels in chunks.** It is sent in chunks of 16 KB, each
+with a sequence number and the total, then reassembled and validated
+before it is merged, because a data channel does not carry one large
+message reliably in every browser. A join that has no complete snapshot
+after 20 s shows *"Could not get the board from the session.
+[ Try again ]"* and writes nothing.
 
 **A joiner who already has this board is asked first** (the same root
 uuid). The dialog is the three-option one a share link uses for a board
@@ -4169,8 +4223,12 @@ session link differently from a share link for the same board, and the
 three outcomes are just as different here. After a merge, anything that
 merge replaced raises the normal *what the merge replaced* notice,
 because those are edits the joiner did not see happen. **The joiner then
-sends its merged document back** to the session, so the others receive
-whatever the joiner edited alone; they merge it by the same rules.
+sends back what beats the snapshot**: the buckets, fields, edges and
+definitions whose stamps or ranks are higher than the snapshot's. So the
+others receive whatever the joiner edited alone, and merge it by the
+same rules. A joiner with nothing newer sends nothing. The rejected
+alternative sent the whole merged document back to every peer, a
+broadcast of the full board for every join.
 
 **One tab per browser takes part, and peers are other browsers.** The tab
 that holds the board's lock (`navigator.locks`, above) is the browser's
@@ -4230,8 +4288,10 @@ in `board.<uuid>`, so the undo test in §9.6 already excludes it. This
 follows from the split in §8.1 and needs no exception.
 
 Presence is lossy by design. A lost presence update is replaced by the
-next one, so it is sent without a retry. A peer that stops sending fades
-out, then disappears.
+next one, so it is sent without a retry. It is sent at most every 100 ms
+while the peer is active, with a heartbeat every 2 s. A peer that has
+sent nothing for 10 s fades, and after 30 s it is removed from the list.
+Its edits stay; only its presence goes.
 
 **A caret is placed by character id, not by offset.** An offset goes wrong
 as soon as someone types earlier in the field. A character id (below)
@@ -4243,8 +4303,15 @@ name once, and the workspace keeps it for every session (`presenceName`,
 colour from a separate presence palette, never from the board's palette,
 because a board colour carries a meaning (a palette key such as `reject`).
 A person in the colour of "rejected" would read as a statement about the
-bucket. Colour is never the only signal (§12): the name is always
+bucket. Colour is never the only signal (§9.5): the name is always
 shown next to it.
+
+**Each peer keeps a name map for the session**: `replicaId` to the last
+name it saw in that peer's presence. A message about an edit names its
+author from this map, even after the author has left. A `replicaId` with
+no name in the map is shown as *another person*. A stamp holds a
+`replicaId`, never a name, so without the map a reconnect merge could not
+say who replaced what. The map is kept in memory only, like presence.
 
 #### Text typed by two people at once in one field
 
@@ -4253,6 +4320,21 @@ discarded, and the merge says so. Live, that would discard someone's
 typing every few seconds while they watch, so **`title` and `body` get a
 character-level merge during a session**. Other fields stay
 last-writer-wins: a colour, a tag or a layout has no "both at once".
+
+**A whole-value write to `title` or `body` during a session becomes
+character operations.** An API call (`setTitle`, `setBody`, `update`),
+an undo, a file merge, a checkpoint restore, a Replace and a merge-notice
+*Restore* all write a field as a whole value. During a session the writer
+turns that value into TEXT operations against the field's current
+characters: it keeps the common prefix and suffix of the current text and
+the new value, erases the characters between them, and inserts the new
+ones in their place. It never sends FIELD for `title` or `body` during a
+session. Someone typing outside the replaced range keeps every character;
+characters typed inside it at that moment stay next to the new text, as
+in *Delete under a typist* below. The rejected alternative let a FIELD
+write reset the character sequence under a new stamp. That drops whatever
+another peer typed in the same instant, and leaves each peer with
+different character ids.
 
 ```
  CHAR    { id: [replicaId, counter], after: <char id | START>,
@@ -4268,15 +4350,30 @@ last-writer-wins: a colour, a tag or a layout has no "both at once".
  ORDER   chars with the same `after` are sorted by id, HIGHER
          counter first, then the greater replicaId as bytes. Then
          read the result depth-first from START.
- counter one more than the highest counter seen in this field, the
-         same "outrank what you have seen" rule the edges use
+ counter one more than the highest counter seen in this field,
+         derived ids included: the same "outrank what you have
+         seen" rule the edges use
+ CHARACTER one Unicode code point. A caret never sits inside a
+         grapheme, so nobody can type between the code points of
+         one emoji or one accented letter
 ```
 
 **Text that existed before the session needs no metadata.** Its characters
-get ids that every peer derives in the same way, from the field's stamp
-and each character's position. Every peer holding the same field value
-with the same stamp derives the same ids without sending them. Only
-characters typed during the session carry metadata.
+get ids that every peer derives in the same way:
+
+```
+ DERIVED ID of the character at position p (1, 2, 3 …) of a field
+ whose stamp is [ts, r]:
+   id     = [ "pre:" + ts + ":" + r, p ]
+   after  = the derived id at p − 1, or START for p = 1
+```
+
+The derived id fits the `[replicaId, counter]` shape, so ORDER needs no
+second case. Every peer holding the same field value with the same stamp
+derives the same ids without sending them. Because a new character's
+counter is higher than every derived position, a character typed after
+position p sorts before the character at p + 1, which is where the typist
+put it. Only characters typed during the session carry metadata.
 
 **The stored JSON stays readable.** A save writes the field as a plain
 string, as outside a session, so a file exported in the middle of a session
@@ -4425,9 +4522,11 @@ overruled while they watch:
 ```
  TWO MOVES OF    The higher counter wins (LATER-EDGE). The loser
  ONE BUCKET      sees the bucket move to the winner's place, and a
-                 toast says "Sam moved Review to Rejected just after
-                 you  [ Move it back ]". Moving it back is a new move
-                 with a higher counter, so it is sent like any other.
+                 toast says "Sam's move of Review to Rejected
+                 replaced yours  [ Move it back ]". Moving it back is
+                 a new move with a higher counter, so it is sent like
+                 any other. The toast never says "after": rank is
+                 counter first, not time.
 
  TRASH UNDER     Dana moves a bucket to Trash while Sam edits inside
  AN EDITOR       it. The trash is a move (an edge); Sam's edit is a
@@ -4468,6 +4567,56 @@ channel that results is encrypted end to end between holders of the link.
 The rejected alternative was unsealed offers with the board encrypted a
 second time on the channel. That protects the board but leaves the relay
 able to impersonate a peer.
+
+```
+ THE PRIMITIVES — all in the platform's own crypto library
+ key      32 random bytes from a secure random source, base64url
+          in the link
+ room     base64url( SHA-256( "bt-room" ‖ key ) )
+ seal     AES-256-GCM, with a key from HKDF-SHA-256(key, info
+          "bt-offer") and a random 96-bit nonce per message. GCM's
+          tag is the integrity that "signed" means above. ICE
+          candidates are sealed too
+ relay    a WebSocket; JSON messages { type: join | offer | answer
+          | ice | leave, room, from, to, sealed } and no other field
+ STUN     the servers come from one configuration constant
+```
+
+Two builds that pick different primitives cannot talk to each other, so
+the primitives are part of the requirement, not a choice left to a
+builder.
+
+**Opening a session link** is resolved in a fixed order, like a share
+link (§9.8, *Booting with a share link*):
+
+```
+ 1 READ the fragment #live=<room>.<key>, then remove it from the
+   address at once, so a bookmark or a refresh never carries it.
+ 2 KEY ALREADY HELD. A board's view document holds this key (`live`):
+   open that board and rejoin, with no question.
+ 3 RELAY DOWN. Open the board you had, or the first-run board, and
+   show a bar: "Can't reach the relay to join the session.
+   [ Try again ]". Nothing is written.
+ 4 JOIN. Get the snapshot (What is sent). Its root uuid decides the
+   rest, as a share link's does: a board you do not have opens as a
+   new board without asking; a board you have asks the three-option
+   question.
+ 5 FIRST RUN. With nothing in storage, the session's board is the
+   first board, and the demo is not created.
+ A URL that holds both a board fragment and live=: live= wins, and a
+ bar says the board in the link was not opened.
+```
+
+**Everything that arrives is untrusted**: a file, a share link, a pasted
+text and every live operation. Every string from them is rendered as
+text, never as markup. Every incoming document and operation is checked
+against the schema (§8.9) before it is applied; one that fails is dropped
+and counted in the status bar: *"1 change from Sam was refused."* A live
+message is at most 1 MB. A stamp or edge `ts` more than one hour ahead of
+the receiver's own clock is refused, so one wrong clock cannot push every
+later stamp far into the future through STAMP(). An integer above
+2^53 − 1 is refused, because it cannot be compared exactly. A shared link
+is a way in for injected script, and these checks are where it stops.
 
 **Anyone with the link can edit.** The link is the permission, as a share
 link is. Forwarding it gives edit access, and there is no way yet to
