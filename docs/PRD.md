@@ -395,11 +395,11 @@ that one place.
 | canvas gutter | 64 px | §9.2 |
 | rail width | 24 px | §9.4 |
 | tabbed mode | below 640 px | §9.4 |
-| panel minimums | Outline 180, Canvas 320, References 240, Trash 200, Archive 200 px | §9.4 |
+| panel minimums | Outline 180, Canvas 320, References 240, Trash 200, Archive 200, Checkpoints 200 px | §9.4 |
 | outline indent | 4 + depth × 14 px | §9.3 |
 | `outline()` body | 40 characters | §11 |
 | named palette entries | at most 12; custom row shows 8 | §9.1 |
-| writer heartbeat | a frozen writer after 10 s | §10 |
+| writer heartbeat | sent every 2 s; a frozen writer after 10 s with none | §10 |
 | presence | at most every 100 ms, heartbeat 2 s, fade 10 s, removed 30 s | §10 *Presence* |
 | delivery | acknowledge within 500 ms of receipt, re-send after 2 s, digest every 10 s | §10 *What is sent* |
 | kept operations | per peer, until acknowledged, left, or 5 min old | §10 *What is sent* |
@@ -2555,7 +2555,7 @@ unrecoverable except by resetting.
 const FIT_STRATEGIES = {
   'proportional-then-rail': {          // the default
     minimums: { outline:180, canvas:320, references:240,
-                trash:200, archive:200 },
+                trash:200, archive:200, checkpoints:200 },
     divider: 4, rail: 24,
     tabbedBelow: 640,
     railOrder: 'least-recently-active',
@@ -3477,8 +3477,11 @@ content, so it does travel live, and the clamp rule in §9.1 (*Text state*)
 keeps it from hiding a field someone has open.
 
 `[ Show everything ]` clears every arrived item at once — filter,
-collapse, density — and restores the recipient's own values rather than
-product defaults. It is one button because a recipient who wants out of
+collapse, density, scope and camera — and restores the recipient's own
+values rather than product defaults. Those values are kept in memory
+when the link is applied, not stored, so a refresh ends the offer and
+the bar says so: *"After a refresh this view is yours to change; Show
+everything is gone."* It is one button because a recipient who wants out of
 a shared view wants out of all of it, and offering six checkboxes at
 that moment asks them to understand a system they have not yet seen.
 
@@ -4605,7 +4608,8 @@ switch, because the new writer never saw the old entries.
 releases, the next waiting window gets it at once, and that window says
 *"This window now owns the board."* The grey state below appears only
 when the lock is still held but the writer has sent no heartbeat for
-10 s, which means a frozen tab. Then *Take ownership* asks: *"The other
+10 s, which means a frozen tab. The writer sends one every 2 s on the
+BroadcastChannel. Then *Take ownership* asks: *"The other
 window may have changes from the last 10 seconds that are not saved.
 Take over?"*, and takes the lock from it (`navigator.locks` with
 `steal`). **A taken-over tab stops at once.** When its lock is stolen,
@@ -4638,6 +4642,13 @@ election.
 > sends intents rather than writing, and ownership is never transferred
 > silently** — because a view that silently becomes responsible for the
 > data is a view whose crash silently loses it.
+
+**A link opened in a follower** (a share link or a session link) is sent
+to the writer as an intent, because only the writer can write a board or
+join a session. The writer resolves it by the fixed order of that link
+kind, and any dialog it needs, such as the three-option question, is
+shown in the tab that opened the link, whose choice goes back as an
+intent.
 
 Selecting a bucket in a popped-out panel may or may not move the main
 window's canvas to it, controlled by a per-window *follow selection*
@@ -5460,6 +5471,19 @@ the only id-taking members that never throw. An `ids` argument takes one
 id or an array, and a verb applied to an array is one undo entry, as the
 same gesture in the interface is. Everything returned is a deep copy.
 
+**In a follower tab** (§10, *Within one origin, one window writes at a
+time*), `window.BT` keeps the same signatures. A write is sent to the
+writer as an intent. A member that returns a new id (`create`,
+`duplicate`, `paste`, `importJSON`, `createTag`, `addEntry` and the
+rest) mints the ids itself and sends them in the intent; the writer
+accepts them unless they collide, which with UUIDv7 does not happen by
+accident, so the id is returned at once and is the real one. Reads
+answer from the last state the writer broadcast, so a read straight
+after a write can be stale; `saveNow()` in a follower resolves after the
+writer has applied every intent sent before it, saved, and broadcast
+the result. A write the writer refuses rejects that promise with the
+writer's error.
+
 ```
  IDENTITY   version · ROOT_ID · VIEWS · uuid7() · shortId(id) ·
             resolveId(id) → id or null · createdAt(id) → Date
@@ -5479,7 +5503,11 @@ same gesture in the interface is. Everything returned is a deep copy.
             setAllText(state)                 the toolbar verb, §9.1 ·
             tint(ids, on) · remove(ids) · unwrap(id) · archive(ids) ·
             restore(id, {withChildren = true}) · duplicate(ids) → ids ·
-            clear(root = 'main-board-content') · emptyTrash()
+            customColor(ids, hex)    Custom…: adds or reuses the
+                                     custom-<hex> entry, returns its key ·
+            clear(root = 'main-board-content') ·
+            emptyTrash({dryRun = false}) →
+              {removed: ids, othersWork: [{id, who, what}]}
  MOVE       move(ids, parentId, index?) → [{id, parent, index}] ·
             reorder(id, index)               within its own parent ·
             detach(id)          to the end of the primary root's top
@@ -5487,7 +5515,7 @@ same gesture in the interface is. Everything returned is a deep copy.
                                 {deep = false})
  ROOTS      roots() → {main, trash, archive} ids · rootOf(id) → root key
  IO         exportNode(id) · importJSON(json, parentId?, index?,
-              {onCollision: 'copy' | 'skip'}) → ids ·
+              {onCollision: 'copy' | 'skip' = 'copy'}) → ids ·
             mergeJSON(json) → {replaced: [...]} ·
             lastImport → {ids, regenerated, at} or null ·
             setState(doc) · toJSON(pretty?, {archive, trash})
@@ -5499,6 +5527,8 @@ same gesture in the interface is. Everything returned is a deep copy.
             isCollapsed(id, view) · setLayout(ids, 'row'|'column') ·
             getLayout(id) · toggleLayout(id) · setZoom · zoomBy · pan ·
             resetView · fitView · scope(id | null, panelId?) ·
+            setDensity('comfortable'|'compact'|'titles', panelId?) ·
+            zoomPanel(panelId | null) ·
             dropTargetAt(x, y, excludeId?)
             The camera calls and scope act on the target canvas unless
             a panelId is given.
@@ -5523,14 +5553,23 @@ same gesture in the interface is. Everything returned is a deep copy.
             deleteCheckpoint(n)
  SHARE      shareLink({collapse, density, filter, scope, camera,
                        archive, trash}) → {url, bytes, fits} ·
-            exportFile({archive, trash, pretty}) → string
- LIVE       live.start() → link · live.join(link, {name}) ·
+            exportFile({archive, trash, pretty}) → string; toJSON is
+              an alias with the same result
+ LIVE       live.start() → link ·
+            live.join(link, {name, onExisting: 'merge'|'separate'|
+                             'replace'}) · onExisting answers the
+              first-join question; without it the dialog is shown ·
             live.leave() · live.status() →
               'off'|'starting'|'joining'|'in'|'relay-down' ·
             live.peers() → [{name, replicaId, connected}]
  LAYOUT     panelLayout() · setPanelLayout(tree) ·
             openPanel(kind, {beside?}) → panelId · closePanel(panelId) ·
-            namedLayouts() · saveLayout(name) · applyLayout(name)
+            namedLayouts() · saveLayout(name) · applyLayout(name) ·
+            layoutUndo() · layoutRedo() ·
+            setBoardLayoutOverride(on)   the per-board layout box
+ KEYS       bindings() → [{action, chord}] ·
+            bind(action, chord | null)   null = unassigned ·
+            resetBindings()
  BOARDS     boards() · currentBoard() ·
             openBoard(json | id, {onExisting: 'merge'|'separate'|
                                   'replace'}) ·
@@ -5544,7 +5583,8 @@ same gesture in the interface is. Everything returned is a deep copy.
             import · merge · replace · restoreCheckpoint · setState ·
             clear · emptyTrash · color · tag · text · tint · layout ·
             select · undo · redo · board · palette · tagDef · filter ·
-            panelLayout · live. A throwing listener is caught and
+            panelLayout · live · collapse · scope · camera · density ·
+            checkpoint · bindings. A throwing listener is caught and
             logged so it cannot break a mutation.
  TEST SEAM  saveNow() → a promise that resolves after the write ·
             settleRaster() → a promise that resolves after layout and
@@ -5562,6 +5602,10 @@ it is resolved, so an explicit `null` means the root. Creating, moving
 or importing into a collapsed bucket expands it, or the thing you just
 made lands inside a folded card and appears to have vanished.
 
+`emptyTrash()` returns what it removed and, in `othersWork`, the same
+lines the dialog shows about other people's work in Trash (§10, *The
+Empty Trash dialog*). With `{dryRun: true}` it removes nothing and
+returns the same answer, so an agent can read the warnings first.
 `emptyTrash` purges the emptied ids from the collapse sets and the
 selection in this browser's view document. `remove` purges nothing: a
 bucket in Trash keeps its folds, so restoring it brings them back. Text
