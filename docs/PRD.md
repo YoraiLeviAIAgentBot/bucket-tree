@@ -408,7 +408,9 @@ A node carries `id`, `title`, `body`, `children`, `tags`, an optional
   "tags": ["019f…-tag1"],
   "children": [],
 
-  "render": {                    // every key omitted when default
+  "render": {                    // every key omitted when default;
+                                 // a cleared key keeps its stamp in
+                                 // meta.render (§10, MERGE-FIELD)
     "layout":      "column",     // row | column
     "text":        "full",       // none | clamped | full
     "color":       "reject",     // a PALETTE KEY, never a hex
@@ -659,21 +661,24 @@ validation never reports success on a document that lost a field.
  update(id, { render: { color: null } })
    clears ONE field. Others survive.
  update(id, { render: null })
-   clears the whole object.
-
- a value      sets that field
- null         clears that field
- render:null  clears them all
- absent       leaves it alone
+   clears every render key.
 ```
 
-The same shape governs the scalar fields, one level up: `title: null`
-and `body: null` mean **leave it alone**, and an empty string is how you
-clear one. So `null` means "no instruction" at the top level and "clear"
-at the field level, because at the field level the key's presence is
-already the instruction. `render: null` reads as a top-level clear
-rather than an exception, since a falsy value for a key that is present
-deletes it.
+One table governs every field `update` accepts. Each clear is a stamped
+write (§10, MERGE-FIELD), never an omission.
+
+| field | key absent | `null` | `""` or `[]` | a value |
+| ----- | ---------- | ------ | ------------ | ------- |
+| `title`, `body` | leave it alone | leave it alone | clear it | set it |
+| `tags` | leave it alone | leave it alone | `[]` clears the set | set the whole set |
+| `render` | leave it alone | clear every key | not allowed | merge the patch, key by key |
+| a key inside `render` | leave it alone | clear that key | not allowed | set it |
+
+`null` means "no instruction" for `title`, `body` and `tags`, because a
+value of `""` or `[]` already says "clear". Inside `render` a key has no
+empty value of its own, so `null` is how a key is cleared, and
+`render: null` clears them all. `""` and `[]` for `render` or one of its
+keys throw.
 
 The rejected alternative was replacement. With five render fields it is a
 data-loss path: changing a colour would delete the layout, the text
@@ -841,7 +846,8 @@ root carries the field and can never be given a value in it.
       }
     },
     "meta": {
-      "type":"object", "required":["edge"], "additionalProperties": false,
+      "type":"object", "required":["title","body","tags","edge"],
+      "additionalProperties": false,
       "properties": {
         "title":  { "$ref":"#/$defs/stamp" },
         "body":   { "$ref":"#/$defs/stamp" },
@@ -1384,7 +1390,7 @@ text of 6…"*. Neither silently respects the filter: a board filtered to
 another.
 
 The toast counts cards **in scope**, not cards changed. Setting
-everything to `clamped` deletes the key rather than writing it, so a
+everything to `clamped` clears the key (a stamped clear) rather than writing a value, so a
 changed-count would under-report the work the undo entry reverses.
 
 #### The card menu
@@ -2369,15 +2375,14 @@ compounds on every round trip.
 
 That is why paste and merge are **two entry points with opposite
 collision rules** rather than one function with a mode flag deciding
-between them. `mergeJSON`'s own `onConflict` option is a different axis,
-and a narrow one. Stamps decide every field (§10, MERGE-FIELD), so
-`onConflict` decides only what the stamps cannot: a field that neither
-side has stamped, because it was written before metadata existed, and two
-different values under an equal stamp. In those cases it picks the
-incoming document or the local one, `'theirs'` by default. A live session
-always uses the default. It cannot turn a merge back into a paste. A parameter
-makes the dangerous behaviour reachable by a default argument, a
-forwarded options object, or a caller who did not read the contract.
+between them. **`mergeJSON` has no option that picks a side.** Stamps
+decide every field and a tie has a symmetric rule (§10, MERGE-FIELD), so
+merging A into B and B into A give the same board. The rejected
+alternative, an `onConflict: 'theirs' | 'mine'` option, made the result
+depend on who merged. No option can turn a merge back into a paste
+either. A parameter makes the dangerous behaviour reachable by a default
+argument, a forwarded options object, or a caller who did not read the
+contract.
 
 **States.** With no collisions the radio group collapses to *"41 new
 buckets. [ Add ]"*. With every bucket colliding it reads *"Every bucket
@@ -3647,8 +3652,24 @@ the part of the document that is a specification rather than a
 description. It reads only the two documents. No log, no base, no clock
 sync.
 
-**A stamp is `[ts, replicaId]`.** `ts` is milliseconds since the epoch
-as the writing replica saw them; `replicaId` is that replica's id.
+**A stamp is `[ts, replicaId]`.** `ts` is milliseconds since the epoch;
+`replicaId` is the writing replica's id. A replica makes every new stamp
+with one rule, so that a write never runs behind what it has seen:
+
+```
+ STAMP()                         -- a new stamp for a local write
+   seen ← the highest ts in any stamp this replica has read or
+          written: loaded, merged, received live, or its own
+   ts   ← max(the wall clock now, seen + 1)
+   return [ts, this replicaId]
+```
+
+This is a hybrid logical clock, reduced to the one property this merge
+needs: **a write made after seeing another write always outranks it,
+whatever the two wall clocks say.** `seen` lives in memory and is rebuilt
+on load from the highest `ts` in the board, so it needs no storage of its
+own. Every stamp in the product comes from STAMP(): fields, definitions,
+`activePalette`, edges and the characters of the text merge.
 
 ```
  LATER(a, b)                       -- total order over stamps
@@ -3664,10 +3685,16 @@ as bytes rather than numerically matters because a replicaId is a
 string; numeric comparison would order `"10"` before `"9"` on one side
 and not the other if either ever coerced.
 
-Clocks are not trusted to be synchronised, only to be roughly right. A
-replica whose clock is far ahead wins more ties than it should, which
-costs edits and never costs structure. Structure is protected by the
-counter below, which does not read the clock at all.
+Clocks are not trusted to be synchronised, only to be roughly right.
+The rejected alternative used the raw wall clock. Then a replica whose
+clock runs behind loses every conflict for the whole skew window: Dana's
+clock is three minutes fast, she sets a colour at 10:00, Sam changes it
+at 10:01 after seeing hers, and Dana's value wins on every peer with no
+notice. Sam's undo of his own edit would lose the same way. With
+STAMP(), the wall clock decides only between two writes that did not see
+each other, which costs at most one edit and the merge notice names it.
+Structure is protected by the counter below, which does not read the
+clock at all.
 
 **Fields merge independently.** Each of `title`, `body`, `tags` and each
 key of `render` carries its own stamp, so two people editing different
@@ -3677,15 +3704,36 @@ the same bucket at once keeps one person's set.
 
 ```
  MERGE-FIELD(mine, theirs, field)
-   if only one side has the field  → that one
-   if neither has a stamp          → theirs, and stamp it now
-                                     (a document written before
-                                      metadata existed; onConflict,
-                                      §9.5, can pick mine)
-   equal stamps, values differ     → theirs (onConflict can pick
-                                     mine)
-   otherwise                       → the side whose stamp LATER
+   a side HAS the field when it holds a STAMP for it. A value is
+   not needed: a cleared field keeps its stamp (below).
+   only one side has a stamp      → that side, its value or its clear
+   both have one, stamps differ   → the side whose stamp LATER
+   equal stamps, values differ    → the greater value, compared as the
+                                    bytes of its canonical JSON; a
+                                    clear sorts lowest
 ```
+
+**Every rule is symmetric**, so MERGE-FIELD(a, b) and MERGE-FIELD(b, a)
+give the same result, and two peers that merge each other's copies reach
+the same board. Equal stamps with different values cannot come from two
+correct replicas, because STAMP() never reuses a `ts` for one replica; the
+rule exists so that a hand-edited file still converges. A field with a
+stamp on neither side does not occur: every bucket is stamped for
+`title`, `body` and `tags` when it is born (§8.9 requires the stamps). The
+rejected alternative, "theirs" on a tie, is asymmetric: in a live session
+each peer keeps the other's value, so the two copies swap and never
+converge.
+
+**A clear is a stamped write, never an omission.** Clearing a `render`
+key (choosing *None* in the colour picker, setting text back to
+`clamped`, resolving a restore offer) removes the value from `render` and
+writes a new stamp for that key in `meta.render`. That stamp, with no
+value beside it, is the clear. Clearing `title` or `body` writes `""`, and
+clearing `tags` writes `[]`, each under a new stamp. A merge compares
+stamps, so a cleared colour stays cleared against an older copy that still
+holds it. The rejected alternative dropped the key and its stamp
+together. Then "absent" meant both "never set" and "cleared", and the
+older copy's colour came back on the next merge.
 
 **Definitions merge the same way.** Each palette, each palette entry
 (by its `key`) and each tag definition (by its `id`) carries one stamp,
@@ -4127,8 +4175,8 @@ last-writer-wins: a colour, a tag or a layout has no "both at once".
 ```
  CHAR    { id: [replicaId, counter], after: <char id | START>,
            ch, deleted: false }
-         every insert and erase is sent with its ts, the
-         typist's clock, as a field stamp is
+         every insert and erase is sent with a ts from STAMP(),
+         as a field stamp is
 
  INSERT  new char with a fresh id, placed after its left neighbour
          as the typist saw it
@@ -4390,7 +4438,7 @@ deep copy.
             detach · reorder · sortChildren(id, key, dir)
  ROOTS      roots() · rootOf(id) · trash(id)
  IO         exportNode · importJSON(json, parentId?, index?) ·
-            mergeJSON(json, {onConflict:'theirs'|'mine'}) ·
+            mergeJSON(json) ·
             lastImport ·
             setState · toJSON(pretty?)
  HISTORY    undo() · redo() · cut · copy · paste
