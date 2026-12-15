@@ -689,8 +689,10 @@ return a bucket to where it came from, by one named rule:
                                        old parent is gone."
 ```
 
-Restoring from a menu, dragging out of Trash or Archive, and a merge that
-must re-home a bucket all use RESTORE-PLACE. Unwrap also
+Restoring from a menu and dragging out of Trash or Archive use
+RESTORE-PLACE. A merge never re-homes a bucket by writing: a bucket whose
+parent is absent is placed at render time (§10, the render-time repair,
+step 1a). Unwrap also
 records `promotedChildren`, so restoring can offer to re-gather them.
 It lives under `render` because `render` travels on export: a trashed
 subtree sent to somebody else still knows where it belonged.
@@ -3409,9 +3411,14 @@ decides the route:**
 
 ```
  a board document for this board     → the merge dialog (§9.5)
+ a board document that is a copy of  → the merge dialog, with the line
+   this board: another root uuid,      "This file is a copy of this
+   and more than half of its bucket    board." Its roots merge by
+   ids are on this board               role (§10)
  a board document for another board  → "You already have this board"
-                                       (below), or a new board if it
-                                       is not in the index
+                                       (below), without Replace, or
+                                       a new board if it is not in
+                                       the index
  a node, or an array of nodes        → the merge dialog; new buckets
                                        land as the last children of
                                        the selected bucket, or of the
@@ -3419,11 +3426,20 @@ decides the route:**
  Shift held at drop time             → any shape opens as a new board
 ```
 
+The copy rule comes before the other-board rule. A copy made in this
+browser is in the index too, so without it a fork's file would go to the
+fork, and a fork could never merge back. The merge dialog adds *"To merge
+it into 'Q3 Rules (copy)' instead, open that board first."* when the copy
+is in the index.
+
 Shift swaps the overlay live, and a setting flips which is the default;
 the overlay always names both, so the setting never leaves you guessing.
 **Replacing the current board is never reachable by drag** — a
 destructive act should not be one slip of a modifier away — and stays an
-explicit action with its own confirmation.
+explicit action with its own confirmation. So the *"You already have
+this board"* dialog that a drop opens has two options, Merge and Open as
+a separate board, and one line: *"To replace the board, use Open a
+file…"*. The picker and a share link show all three.
 
 ```
  NOT JSON — the overlay refuses in place
@@ -3505,8 +3521,10 @@ other board shares. Duplicating mints a
 new root uuid and therefore a new identity, copying everything including
 Trash and Archive. **Bucket ids, stamps and `deleted` are kept**; only the
 root uuid is new. References keep working, because they are stored by id
-(§9.9). A file from the copy dropped on the original reports its buckets
-as already on this board, which is how a fork merges back.
+(§9.9). A file from the copy dropped on the original goes to the merge
+dialog as *a copy of this board* (§9.7, *Opening a file*), reports its
+buckets as already on this board, and merges its roots by role (§10).
+That is how a fork merges back.
 
 **A board's id is its root node's uuid, minted once and held.** Minting
 it lazily produces a different board on every cold boot, and with
@@ -4344,6 +4362,13 @@ move was legal where it was made.
 ```
  1  Merge every edge by LATER-EDGE. Do not check for cycles yet:
     a cycle is a property of the SET of edges, not of any one.
+ 1a An edge whose parent id is absent from the board is read as
+    a child of the primary root's top level, sorted by (index,
+    id) like any sibling. Nothing is written. This covers a parent
+    emptied from Trash, a parent that only another copy has, and
+    the top of a node file. The merge notice names such buckets:
+    "2 buckets lost their parent and are at the top level".
+    The next move of the bucket writes a real edge.
  2  Walk from each root. Any bucket not reached is in a cycle or
     hangs off one.
  3  Take the cycles one at a time, in ascending order of the
@@ -4372,6 +4397,14 @@ in the flat-map experiment.
 Because suppression is render-time, restoring the missing edge later
 requires no repair pass: the next move writes a new edge with a higher
 counter and the cycle simply stops existing.
+
+**A copy of this board merges by role.** When a board document from a
+copy of this board is merged (a duplicate or a separate board made
+from it, §9.8), the copy's three roots are read as this board's three
+roots, by role: its primary root as this primary root, its Trash as this
+Trash, its Archive as this Archive. Every other edge is merged as it is.
+Without this, every top-level bucket of the copy would name a root that
+this board does not have.
 
 **Every read uses the rendered tree.** `parent`, `ancestors`, `depth`,
 `path`, `outline`, `count`, the filter and the never-into-your-own-subtree
