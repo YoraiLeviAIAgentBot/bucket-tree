@@ -2333,6 +2333,11 @@ range for that gap. There is no drop-onto-a-row.
      22px         2       Accepted
      36px         3       Testing
      50px         4       Rule C  (becomes its first child)
+
+ depth = clamp( round((x − 8) / 14) + 1,
+                the lowest legal depth, the highest legal depth )
+   x is the pointer's distance from the row's content left edge;
+   14 is the indent step, as in the row indent 4 + depth × 14
 ```
 
 A three-band model — before, into, after — was considered and rejected:
