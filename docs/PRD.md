@@ -342,8 +342,13 @@ The application's contract is with a browser, so it is tested in one.
             clipboard rule · merge · the text merge, fed operations in
             every order. A property test: merge is commutative,
             associative and idempotent over random operation orders
-            with repeats, and a replica with a clock minutes off still
-            loses no edit it had seen (STAMP). Milliseconds, no browser.
+            with repeats, the deletion rule included (three copies,
+            every merge order, one board), and a clock skew of
+            ±30 min on any 2 of 3 replicas still loses no edit that
+            a replica had seen (STAMP). The board hash: two
+            replicas that hold the same board compute the same
+            hash, and two equal stamps with different values give
+            different hashes. Milliseconds, no browser.
  CONTRACT   a real headless browser. Every window.BT member —
             arguments, defaults, return shapes, throw conditions —
             driven exactly as an agent drives it.
@@ -354,7 +359,16 @@ The application's contract is with a browser, so it is tested in one.
             and alters every message: the peers refuse every altered
             offer, and the relay's log holds no key and no board. A
             late joiner whose operations arrive buffered and out of
-            order, and a writer handover that rejoins, both converge.
+            order, and a writer handover that rejoins, both converge;
+            after the handover no operation is dropped as a repeat
+            (new epoch). Three peers with the A-B link cut: B's
+            edits reach A through C (forwarding). Two peers whose
+            boards differ with equal seqs re-sync within 20 s and
+            agree on strings and character ids. A peer away for 40 s
+            gets the kept operations on reconnect; one away for
+            6 min re-syncs. Peers 4 min apart work; a peer 6 min off
+            is refused at HELLO with the clock message. A joiner's
+            newer offline title reaches the others.
 ```
 
 ### 7.6 · Named constants
@@ -387,10 +401,13 @@ that one place.
 | named palette entries | at most 12; custom row shows 8 | §9.1 |
 | writer heartbeat | a frozen writer after 10 s | §10 |
 | presence | at most every 100 ms, heartbeat 2 s, fade 10 s, removed 30 s | §10 *Presence* |
-| delivery | acknowledge every 500 ms, re-send after 2 s, digest every 10 s | §10 *What is sent* |
+| delivery | acknowledge within 500 ms of receipt, re-send after 2 s, digest every 10 s | §10 *What is sent* |
+| kept operations | per peer, until acknowledged, left, or 5 min old | §10 *What is sent* |
+| clock offset at HELLO | at most 5 min between any two peers | §10 *What is sent* |
+| held delete | trashed by the same peer less than 10 s before | §10 *What is sent* |
 | snapshot | 16 KB chunks, join timeout 20 s | §10 *What is sent* |
 | live message | at most 1 MB | §10 *Security* |
-| future stamp limit | 1 hour ahead of the receiver's clock | §10 *Security* |
+| future stamp limit | 1 hour ahead of max(the receiver's clock, seen), live only | §10 *Security* |
 | regular expression | 200 ms per evaluation | §9.3 *Filtering* |
 
 
@@ -4495,7 +4512,19 @@ releases, the next waiting window gets it at once, and that window says
 when the lock is still held but the writer has sent no heartbeat for
 10 s, which means a frozen tab. Then *Take ownership* asks: *"The other
 window may have changes from the last 10 seconds that are not saved.
-Take over?"*, and takes the lock from it. **Ownership is never taken silently**, because a window that
+Take over?"*, and takes the lock from it (`navigator.locks` with
+`steal`). **A taken-over tab stops at once.** When its lock is stolen,
+its lock request is rejected; it then writes nothing more, closes its
+live channels and becomes a follower. **Taking ownership also mints a
+new `replicaId`** for this browser (`buckettree.replica`), before the
+first write. The frozen tab may have made stamps that it sent to peers
+but never saved, and the new writer cannot see them, so under the old
+id it could make the same stamp for a different value. A new id makes
+that impossible. The rejected fix started `seen` a fixed window ahead
+of the stored board, which fails whenever the frozen tab's `seen` was
+pushed further ahead by a peer. The old id stays in the stamps it
+already made, and the next session's name map learns the new one from
+presence. **Ownership is never taken silently**, because a window that
 silently becomes the writer silently becomes responsible for your data.
 
 The lock is for **atomicity, not exclusivity**. Two windows on one
@@ -4656,28 +4685,72 @@ arrive, so the channel follows five delivery rules:
 ```
  DELIVERY
  1 RELIABLE, IN ORDER PER SENDER. Data channels are opened reliable
-   and ordered. Each operation carries [replicaId, seq]; seq counts
-   up by one per operation this browser sends in the session.
+   and ordered. Each operation carries [replicaId, epoch, seq].
+   epoch is 16 random bytes, new each time this browser joins or
+   rejoins the session, a refresh and a writer handover included.
+   seq counts up by one per operation sent in that epoch, from 1.
+   A sender is the pair (replicaId, epoch); every rule below that
+   says "per sender" means that pair.
  2 ACKNOWLEDGE AND RE-SEND. A receiver acknowledges, per sender, the
-   highest seq it holds with no gap, at most every 500 ms. A sender
-   keeps each operation until every present peer has acknowledged
-   it, and re-sends what is unacknowledged after 2 s and on every
-   reconnect.
+   highest seq it holds with no gap, within 500 ms of receiving it,
+   and sends the acknowledgement to EVERY peer, not only to the
+   sender. A sender keeps each operation for each peer in the
+   session until that peer has acknowledged it, until that peer
+   leaves explicitly (a leave message), or until the operation is
+   5 min old. It re-sends what is unacknowledged after 2 s.
+   "In the session" means joined and not left; presence fading
+   (30 s) does not remove a peer from it.
  3 BUFFER WHAT CANNOT BE PLACED YET. An operation that names a bucket
    or a character this peer does not have waits in a pending buffer,
    and is applied when that bucket or character arrives. FIELD, TEXT
    and a move never create a bucket by themselves.
  4 FORWARD. A peer passes each operation it receives to the peers
-   that have not acknowledged it from that sender, so one failed
-   pair link does not cut a peer off. Repeats are harmless.
+   that have not acknowledged it from that sender, as far as the
+   acknowledgements it has seen tell it, so one failed pair link
+   does not cut a peer off. Repeats are harmless.
  5 ANTI-ENTROPY. Every 10 s each pair swaps a digest: per sender, the
-   highest seq held, and one hash over every stamp and edge rank on
-   the board. A seq gap is filled by rule 2. A hash that still
-   differs when the seqs agree starts a re-sync: the two peers swap
-   their board documents and merge them, as on joining. An operation
-   still pending after a re-sync names something no peer has; it is
-   dropped and counted (Security).
+   highest seq held, and the board hash (below). A seq gap is filled
+   by rule 2. A hash that still differs when the seqs agree starts a
+   re-sync (below). An operation still pending after a re-sync names
+   something no peer has; it is dropped and counted (Security).
+ 6 RECONNECT. When a pair link comes back, each side first re-sends
+   the operations it kept for the other (rule 2). If it no longer
+   holds all of them, because some passed the 5 min age, it starts a
+   re-sync instead.
 ```
+
+**A re-sync** is the repair for two copies that disagree. The two peers
+swap their board documents and merge them by the merge in this section,
+**with no question**: it is not a join. They also swap the character
+sequences (*Text typed by two people at once*, below) of every field
+whose stamp differs between them, and each side merges the two
+sequences as sets of characters, where an erase wins over the same
+character not erased. Then both sides hold the same strings and the
+same character ids, so later TEXT operations still find their
+neighbours. Anything the re-sync replaced raises the normal merge
+notice.
+
+**The board hash** is SHA-256 over the canonical JSON (keys sorted, no
+whitespace, UTF-8) of four sorted lists: every field as `[bucket id,
+field name, stamp, SHA-256 of the value's canonical JSON]`, every edge
+as `[bucket id, parent, counter, ts, replicaId, index]`, every
+`deleted` entry, and every definition as `[list, id, stamp, SHA-256 of
+its value]`. It includes the value hashes because two equal stamps with
+different values would otherwise hash the same. Two builds that compute
+it differently re-sync every 10 s forever, so the input is part of the
+requirement.
+
+**Every new link starts with HELLO.** When a pair link opens, each side
+sends `{ format, clock }` first: the board format version (§9.6, *A
+board saved by a different version*) and its wall clock in epoch ms.
+Each side takes the other's offset as `their clock − my clock`, less
+half the round trip. A link whose formats differ is closed, and the
+joiner sees *"Dana's browser runs a different version of the app
+(format 2). Update the page to join."* A link whose offset is more than
+5 minutes is closed too, and the browser whose clock is wrong is told,
+on both sides: *"Your computer's clock is 40 minutes off from Dana's.
+Fix the clock to join."* The 1-hour limit below is then never reached
+by honest peers, because every pair in the mesh was checked.
 
 Presence is the one exception: it goes on its own unordered, unreliable
 channel, because a late presence update is useless (*Presence*, below).
@@ -4744,11 +4817,39 @@ message reliably in every browser. A join that has no complete snapshot
 after 20 s shows *"Could not get the board from the session.
 [ Try again ]"* and writes nothing.
 
-**A joiner who already has this board is asked first** (the same root
-uuid). The dialog is the three-option one a share link uses for a board
-you have (§9.8), worded for a session: *Merge into the board you have*
-(the default), *Keep mine as a separate board, and join with theirs*, and
-*Replace mine with theirs*. Nothing is written until you choose. The
+**A rejoin never asks.** A browser whose view document for this board
+already holds this session's key (`live`, below) is rejoining: after a
+refresh, a dropped network or a writer handover. It merges the
+snapshot with no question, under a new epoch (DELIVERY rule 1), and
+sends back what beats the snapshot (below). The question that follows is
+only for a first join from a link.
+
+**A first joiner who already has this board is asked first** (the same
+root uuid). The dialog is the three-option one a share link uses for a
+board you have (§9.8), worded for a session: *Merge into the board you
+have* (the default), *Keep mine as a separate board, and join with
+theirs*, and *Replace mine with theirs*. Nothing is written until you
+choose.
+
+```
+ KEEP MINE AS A SEPARATE BOARD
+   mine gets a new root uuid, in one step: its board document,
+   its view document, its checkpoints and its index entry are
+   re-keyed to the new uuid. Bucket ids are kept, as for a
+   duplicate (§9.8). The session's board is then written under
+   the session's uuid from the snapshot, with the snapshot's
+   own stamps, and nothing is sent back. The session board must
+   keep its uuid, because every peer names it.
+ REPLACE MINE WITH THEIRS
+   take a checkpoint of mine ("Before joining <session>"), then
+   adopt the snapshot with its own stamps. Nothing is sent back,
+   and the buckets only I had stay in that checkpoint, not in
+   anyone's Trash. A Replace written as new stamped edits
+   (§9.8) was rejected here: in a session it would send the whole
+   board to every peer as my newer edits, every peer's undo would
+   then fail its stamp test, and my private buckets would appear
+   in everyone's Trash.
+``` The
 rejected alternative was a silent merge on joining. It would treat a
 session link differently from a share link for the same board, and the
 three outcomes are just as different here. After a merge, anything that
@@ -4757,7 +4858,21 @@ because those are edits the joiner did not see happen. **The joiner then
 sends back what beats the snapshot**: the buckets, fields, edges and
 definitions whose stamps or ranks are higher than the snapshot's. So the
 others receive whatever the joiner edited alone, and merge it by the
-same rules. A joiner with nothing newer sends nothing. The rejected
+same rules. A joiner with nothing newer sends nothing.
+
+`title` and `body` need one more step, because they never travel as
+FIELD in a session. The joiner starts each of these fields from the
+**snapshot's** character sequence, the one the snapshot sent or the
+one derived from the snapshot's stamp, never from its own. Where its
+own value was newer and won the merge, it then writes that value as a
+whole-value write against the snapshot's sequence: TEXT operations
+that every peer can place. So the joiner's newer title reaches the
+session, and every character it types next names ids the others have.
+The rejected reading took the diff against the joiner's own merged
+value, which is empty, so nothing was sent; and it derived ids from the
+joiner's own stamp, which no other peer has. A rejoin after this browser
+compacted its characters (it left, then came back) follows the same
+rule. The rejected
 alternative sent the whole merged document back to every peer, a
 broadcast of the full board for every join.
 
@@ -4767,8 +4882,10 @@ only peer. Other tabs and popped-out panels of that browser stay
 followers: they send intents to the writer, as outside a session, and the
 writer sends the resulting operations to the session. If the writer tab
 closes, the lock passes to another tab of the same browser. That tab
-announces that it now owns the board, then joins the session again,
-because a writer change is never silent.
+announces that it now owns the board, then rejoins the session: no
+question, a new epoch, and a send-back of what its stored board holds
+that the snapshot lacks (*A rejoin never asks*, above). A writer change
+is never silent.
 
 Two tabs of one browser cannot be two peers, because they share one
 `replicaId`. Two writers with one `replicaId` could make two different
@@ -5054,8 +5171,8 @@ dialog is the tier-3 one in §9.5; only these lines are added.
 
 Live, most conflicts are visible as they happen, so the merge notice is
 not raised for each operation. It is raised only for what a person could
-not have seen: the snapshot merge on joining, and the merge after
-reconnecting. What is left are the cases where a person's own action is
+not have seen: the snapshot merge on joining or rejoining, the merge
+after reconnecting, and a re-sync. What is left are the cases where a person's own action is
 overruled while they watch:
 
 ```
@@ -5175,9 +5292,16 @@ text and every live operation. Every string from them is rendered as
 text, never as markup. Every incoming document and operation is checked
 against the schema (§8.9) before it is applied; one that fails is dropped
 and counted in the status bar: *"1 change from Sam was refused."* A live
-message is at most 1 MB. A stamp or edge `ts` more than one hour ahead of
-the receiver's own clock is refused, so one wrong clock cannot push every
-later stamp far into the future through STAMP(). An integer above
+message is at most 1 MB. A live stamp or edge `ts` more than one hour
+ahead of `max(the receiver's own clock, seen)` is refused, so one wrong
+clock cannot push every later stamp far into the future through STAMP().
+It is measured against `seen` too, so a stamp that honest peers carried
+forward through STAMP() is never refused; the HELLO check above keeps
+every pair within 5 minutes. **A file or a share link is never refused
+for its clock.** It opens, and a bar states the skew: *"This file has
+changes stamped 65 minutes ahead of this computer's clock. Check the
+clock."* A board saved from a fast peer must stay readable on a slow
+computer. An integer above
 2^53 − 1 is refused, because it cannot be compared exactly. A shared link
 is a way in for injected script, and these checks are where it stops.
 
