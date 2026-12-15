@@ -340,15 +340,59 @@ The application's contract is with a browser, so it is tested in one.
             ones on paste and import) · shape (recognise a node, an
             array of nodes or a board) · roots · the
             clipboard rule · merge · the text merge, fed operations in
-            every order. Milliseconds, no browser.
+            every order. A property test: merge is commutative,
+            associative and idempotent over random operation orders
+            with repeats, and a replica with a clock minutes off still
+            loses no edit it had seen (STAMP). Milliseconds, no browser.
  CONTRACT   a real headless browser. Every window.BT member —
             arguments, defaults, return shapes, throw conditions —
             driven exactly as an agent drives it.
  BEHAVIOUR  a real headless browser. Layout, the text clamp, drag,
             hover, quota, two pages in one context, screenshots, and
             two browser contexts in one live session over a local
-            relay.
+            relay. The same session over a hostile relay that logs
+            and alters every message: the peers refuse every altered
+            offer, and the relay's log holds no key and no board. A
+            late joiner whose operations arrive buffered and out of
+            order, and a writer handover that rejoins, both converge.
 ```
+
+### 7.6 · Named constants
+
+Each constant is defined in one place in the code and in one row here.
+Changing one is a decision, so a test that depends on it reads it from
+that one place.
+
+| constant | value | where it is specified |
+| -------- | ----- | --------------------- |
+| autosave debounce | 500 ms, trailing | §9.6 *Autosave* |
+| toast lifetime | 6 s | §9.10 |
+| retry after a failed write | at most once per 30 s | §9.6 *When a write fails* |
+| drag threshold | 5 px | §9.2 |
+| edge pan | within 60 px of the edge, 14 px per move | §9.2 |
+| hover to expand during a drag | 600 ms | §9.2 |
+| document undo stack | 120 entries | §9.6 *Undo* |
+| layout undo stack | 20 entries | §9.4 |
+| checkpoints | 10 per board | §9.6 *Checkpoints* |
+| "Copied ✓" | 2 s | §9.10 |
+| zoom range | 0.15 to 3 | §9.2 |
+| Reset view | zoom 1, pan 24,24 | §9.2 |
+| Fit inset | 48 px | §9.2 |
+| canvas gutter | 64 px | §9.2 |
+| rail width | 24 px | §9.4 |
+| tabbed mode | below 640 px | §9.4 |
+| panel minimums | Outline 180, Canvas 320, References 240, Trash 200, Archive 200 px | §9.4 |
+| outline indent | 4 + depth × 14 px | §9.3 |
+| `outline()` body | 40 characters | §11 |
+| named palette entries | at most 12; custom row shows 8 | §9.1 |
+| writer heartbeat | a frozen writer after 10 s | §10 |
+| presence | at most every 100 ms, heartbeat 2 s, fade 10 s, removed 30 s | §10 *Presence* |
+| delivery | acknowledge every 500 ms, re-send after 2 s, digest every 10 s | §10 *What is sent* |
+| snapshot | 16 KB chunks, join timeout 20 s | §10 *What is sent* |
+| live message | at most 1 MB | §10 *Security* |
+| future stamp limit | 1 hour ahead of the receiver's clock | §10 *Security* |
+| regular expression | 200 ms per evaluation | §9.3 *Filtering* |
+
 
 **An emulated renderer is not an acceptable substitute for the top two
 tiers**, and this was measured rather than assumed. An emulator without
@@ -3216,11 +3260,9 @@ point of choice. Where several options are legitimate, the product shows
 them and the user picks; it does not choose on their behalf and hide the
 rest.
 
-**No GitHub token, ever** — not opt-in, not behind an advanced setting.
-The rejection is on setup cost rather than leak risk: a user will do a
-few manual steps every time rather than one painful setup once. Reading
-a public gist or a raw file needs no token at all, so the asymmetry is
-entirely on the write side.
+**No GitHub token, ever** — not opt-in, not behind an advanced setting;
+the reason is in §6. Reading a public gist or a raw file needs no token
+at all, so the asymmetry is entirely on the write side.
 
 **The meter is the argument.** "Limited by URL length" is abstract and
 needs a sentence every time; "2.5 KB of 6 KB" is concrete and moves as
@@ -5305,8 +5347,9 @@ the evidence for it.
   descendant selector reaches into every card inside a card. The
   requirement is the four acceptance statements in *The card*; this is
   why they are stated at all.
-- **The drop indicator's form** — a 3px accent bar inserted into the
-  real container, plus a dashed accent border on that container. The
+- **The drop indicator's form** — for example a 3px accent bar inserted
+  into the real container, plus a dashed accent border on that container.
+  These values are examples, not requirements. The
   requirement is that a drop's landing place is shown before release;
   the thickness is not.
 - **The canvas gutter** — the 64px padding is functional. The canvas is
