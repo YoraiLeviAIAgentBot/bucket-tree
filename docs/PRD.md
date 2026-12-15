@@ -981,7 +981,7 @@ root carries the field and can never be given a value in it.
         "layout":      { "enum":["row","column"] },
         "text":        { "enum":["none","clamped","full"] },
         "color":       { "type":"string",
-                         "$comment":"a palette key; Custom… adds an unlabelled custom-<n> entry" },
+                         "$comment":"a palette key; Custom… adds an unlabelled custom-<hex> entry" },
         "tintSubtree": { "type":"boolean" },
         "removedFrom": {
           "type":"object",
@@ -4559,9 +4559,9 @@ about the board:
 
 ```
  FIELD   { bucket, field, value?, stamp: [ts, replicaId] }
-         each key of render, tags (the whole set), and title or
-         body outside a session's text merge (below). No value
-         means a clear (§10, MERGE-FIELD)
+         each key of render, and tags (the whole set). No value
+         means a clear (§10, MERGE-FIELD). Title and body travel
+         as TEXT, never as FIELD (below)
  EDGE    { bucket, edge: { parent, counter, ts, replicaId, index },
            node? }
          create · move · reorder · trash · restore · archive. A
@@ -4573,8 +4573,8 @@ about the board:
  DELETE  { entries: [ { id, rank } … ] }
          emptying Trash, and nothing else; adds the entries to
          deleted
- TEXT    character inserts and deletes inside title or body,
-         while someone is typing (below)
+ TEXT    character inserts and erases inside title or body:
+         typing, and every whole-value write (below)
 ```
 
 A receiving peer applies each one with MERGE-FIELD or LATER-EDGE, or for
