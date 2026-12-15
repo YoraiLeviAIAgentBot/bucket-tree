@@ -3162,6 +3162,23 @@ refresh, because undo does not survive one. Restore is therefore a tier-2
 action (§9.5): a dialog because of scale, an ordinary button, no danger
 styling.
 
+**A restore names what it did, in two notices.**
+
+```
+ TO THE PERSON WHO RESTORED — a toast
+   Restored 'before the big reorg'. 7 buckets moved to Trash. [ Undo ]
+ TO EVERY OTHER PEER IN A LIVE SESSION — a notice
+   Dana restored 'before the big reorg'. 3 of your buckets are in
+   Trash. [ Show them ]
+```
+
+*[ Undo ]* applies the restore's undo entry, as Ctrl+Z does. *[ Show
+them ]* opens the Trash panel filtered to the buckets of that person
+that the restore moved there. Both notices are view-only: they are never
+saved and never undone, like every toast (§9.10). The peer's notice
+counts only that peer's own buckets, because those are the ones the
+person did not see go.
+
 **A restore is written as edits, not as a copy.** Every field and edge
 that differs from the checkpoint gets the checkpoint's value back as a new
 stamped edit. Buckets made since the checkpoint move to Trash as ordinary
