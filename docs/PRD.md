@@ -134,7 +134,7 @@ their own obsolescence.
 | **outline** | the indented list view: the primary root as rows, and the other roots as rails below a visual break. A flat sequence of rows, not nested elements. |
 | **panel** | a dockable surface: Outline, Canvas, References, Trash, Archive, Checkpoints. |
 | **leaf** | one cell of the tiled layout, holding one or more panels as tabs. Never a bucket: a bucket with no children is a **childless bucket**. |
-| **workspace** | all your boards, plus what outlives any one of them: the tag and palette library, the layout, key bindings. |
+| **workspace** | all your boards, plus what outlives any one of them: the tag library, the layout, key bindings. |
 | **replica** | one browser that has written to a document, identified by `replicaId`, used for merge. |
 | **live session** | browsers editing one board at the same moment, connected directly to each other. Started by one person, joined through a link. |
 | **peer** | one browser in a live session. One tab per browser takes part; peers are always different browsers. |
@@ -152,7 +152,7 @@ their own obsolescence.
 | **tombstone** | a character erased during a live session, kept so later inserts can still find their place (§10). Never stored in a board. |
 | **view document** | this browser's private document for one board: view state, a layout override, share toggles and a live session key (§8.1). Never merged, never sent. |
 | **view slice** | the items of the sender's view state that a share link carries, chosen in *What travels* (§9.7). |
-| **travelling copy** | the tag and palette definitions a board document carries, rewritten from the workspace library on every save (§9.6). |
+| **travelling copy** | the tag definitions a board document carries, rewritten from the workspace library on every save (§9.6). |
 | **writer**, **follower** | among the windows of one browser on one board, the writer holds the board's lock and writes; a follower renders and sends intents (§10). |
 | **intent** | a follower's request for an action, applied by the writer and sent back as state (§10). |
 | **arrival bar** | the dismissible banner that names every non-default item a share link applied (§9.7). |
@@ -160,9 +160,9 @@ their own obsolescence.
 | **ribbon** | the row of per-card actions under a card's header (§9.1). |
 | **chip** | a small inline label: a colour chip in a card header, a tag chip, or a reference chip in a body. |
 | **legend** | the key to the active palette at the top of the Outline panel, with a count per meaning (§9.3). |
-| **meaning** | one row on the board's single list: a random id, a display name and an optional icon. A bucket stores a meaning id in `render.color`. |
-| **palette** | a colour theme: it gives each meaning a colour. The board shows one palette at a time. A meaning with no colour in it shows grey (§9.5). |
-| **try** | a meaning with no name yet, made by `Custom…`. It is removed when no bucket uses it. Its colour stays in recent colours (§9.1). |
+| **meaning** | one row on the board's single list: a random id, a display name and an optional icon. A bucket stores a meaning id in `render.color`. One shared list is the proposed model (proposed; open question 1 in §12). |
+| **palette** | a colour theme: it gives each meaning a colour. The board shows one palette at a time. A meaning with no colour in it shows grey (§9.5). Palettes as themes of one list are proposed (proposed; open question 1 in §12). |
+| **try** | a meaning with no name yet, made by `Custom…`. It is removed when no bucket uses it. Its colour stays in recent colours (§9.1). It has a random id and a display name that is still empty (confirmed on the review call 2026-12-15, turn 169). |
 | **checkpoint** | a named, durable copy of one board at a moment you chose (§9.6). |
 | **demo board** | the content of the first board on first run, and of a board made with *Load the demo* (§9.8). |
 
@@ -424,7 +424,8 @@ that one place.
 | panel minimums | Outline 180, Canvas 320, References 240, Trash 200, Archive 200, Checkpoints 200 px | §9.4 |
 | outline indent | 4 + depth × 14 px | §9.3 |
 | `outline()` body | 40 characters | §11 |
-| named meanings | at most 12; recent colours shows 8 | §9.1 |
+| named meanings | at most 12 | §9.1 |
+| recent colours | how many, and whose, is open (proposed: 8 per person; open question 10 in §12) | §9.1 |
 | writer heartbeat | sent every 2 s; a frozen writer after 10 s with none | §10 |
 | presence | at most every 100 ms, heartbeat 2 s, fade 10 s, removed 30 s | §10 *Presence* |
 | delivery | each operation sent once; no receipts, no re-send timer | §10 *What is sent* |
@@ -1256,7 +1257,7 @@ does not declare is a validation error rather than a silent loss.
                     "h":{"type":"number","exclusiveMinimum":0} } },
   "workspace": {                         // buckettree.workspace
     "type":"object",
-    "required":["version","tags","palettes","defaultPalette",
+    "required":["version","tags",
                 "layout","panels","namedLayouts","bindings","meta"],
     "additionalProperties": false,
     "properties": {
@@ -1264,15 +1265,12 @@ does not declare is a validation error rather than a silent loss.
       "panels":         { "type":"object",   // the roster: instance id → kind
                           "additionalProperties": { "$ref":"#/$defs/panelKind" } },
       "meta":           { "type":"object", "additionalProperties": false,
-                          "required":["defaultPalette","layout"],
+                          "required":["layout"],
                           "properties": {
-                            "defaultPalette": { "$ref":"#/$defs/stamp" },
                             "layout":         { "$ref":"#/$defs/stamp" },  // layout and panels
                             "currentBoard":   { "$ref":"#/$defs/stamp" },
                             "presenceName":   { "$ref":"#/$defs/stamp" } } },
       "tags":           { "type":"array","items":{"$ref":"#/$defs/tag"} },
-      "palettes":       { "type":"array","items":{"$ref":"#/$defs/palette"} },
-      "defaultPalette": { "$ref":"#/$defs/uuid" },
       "layout":         { "$ref":"#/$defs/layoutNode" },
       "namedLayouts":   { "type":"array","items":{"$ref":"#/$defs/namedLayout"} },
       "bindings":       { "type":"array","items":{"$ref":"#/$defs/binding"} },
@@ -1354,7 +1352,7 @@ most questions about where a control lives.
 
 ```
  WORKSPACE          your boards, and what outlives any one of them:
-                    the tag and palette library, key bindings, the
+                    the tag library, key bindings, the
                     layout, the panel roster
    └─ BOARD         one document · one storage key · one lock
                     (+ this browser's view document, own key)
@@ -1505,69 +1503,78 @@ alignment breaks and the cause looks like a styling accident.
 
 #### The colour picker
 
-The chip opens a popover over the card. It shows the **meanings of the
+The chip opens a popover next to the colour dot that was clicked
+(confirmed on the review call 2026-12-15, turn 177). It shows the **meanings of the
 board**, each in the colour of the shown palette. The grid shows named
 meanings only, at most twelve. The screen refuses a thirteenth with *"A
 board holds 12 named meanings at most."* Keys 1–9 apply the first nine
-meanings in list order. Other palettes are switched on the meanings and
-palettes screen, not here.
+meanings in list order. Key 0 clears the colour. The popover does not switch palettes.
+That is done from the *Board palette* button on the board header (§9.5).
 
 ```
- ┌─────────────────────────────────┐
- │  📥 Inbox      ✅ Accepted      │  the meanings as a LABELLED
- │  🚫 Rejected   ⚠️ Needs ex.     │  swatch grid — the name is
- │  🧪 Testing    ⬜ Draft         │  not a tooltip
- ├─────────────────────────────────┤
- │  Not saved yet                  │  tries in use now
- │  ⬛ no name · used on 3 buckets  │
- │  ⬛ no name · used on 1 bucket   │
- ├─────────────────────────────────┤
- │  ✕ None                         │  clears the colour
- │  + Custom…                      │  try any colour
- │  Name colours…                  │  only when tries exist
- │  ✎ Meanings and palettes…       │  opens the screen
- └─────────────────────────────────┘
-   1–9 apply meaning N · 0 clears · the current meaning is ticked
+ ┌─────────────────────────────────────────┐
+ │  Inbox        key 1                     │  the board's meanings, with
+ │  ✕ Rejected   key 2                     │  keys 1-9, each with its
+ │  ✓ Accepted   key 3                     │  name — the name is not
+ │  ■ Blocked    key 4                     │  a tooltip
+ ├─────────────────────────────────────────┤
+ │  Not saved yet        Name colours…     │  tries in use now
+ │  ⬛ no name · used on bucket Hotfix  Name it… │
+ │  ⬛ no name · used on 3 buckets      Name it… │
+ ├─────────────────────────────────────────┤
+ │  + Custom…                              │  try any colour
+ │  None                         key 0     │  clears the colour
+ └─────────────────────────────────────────┘
+   ↑↓ move · Enter apply · Esc close
 ```
 
 Names are shown rather than hovered. A colour *means* something, and a
-grid of unlabelled squares asks the user to remember which. `Meanings and
-palettes…` is last because it leaves the task. The section name *Not saved
-yet* is open (§12).
+grid of unlabelled squares asks the user to remember which. The section name *Not saved
+yet* (proposed; open question 7 in §12), and the row wording *no name · used on bucket Hotfix*
+are proposed too. *Name colours…* shows only when tries exist.
 
 **A try is a meaning with no name yet.** `Custom…` lets a person try any
-colour on a bucket. The try is a hidden draft meaning with a random id,
-and the bucket stores that id. The try stays on the bucket until the person
+colour on a bucket. The try is a hidden draft meaning with a random id and a
+display name that is still empty, and the bucket stores that id
+(confirmed on the review call 2026-12-15, turn 169). The try stays on the bucket until the person
 names it (confirmed on the review call 2026-12-15, turn 129). A try that no bucket uses any more is removed
 from *Not saved yet*. Its colour stays in *Recent colours*
 (confirmed on the review call 2026-12-15, turn 200).
 
 **The custom colour dialog** has a picker, a hex field, a preview and
 *Recent colours*, with *Cancel* and *Apply*
-(confirmed on the review call 2026-12-15, turn 177).
+(confirmed on the review call 2026-12-15, turns 177 and 190). The preview is the bucket card.
 
 ```
-┌── Custom colour ────────────────────────── ✕ ──┐
+┌── Custom colour on bucket: Hotfix ──────── ✕ ──┐
 │  [ colour picker ]        Hex  [ #31a253 ]      │
-│  Preview   ⬛ yours   ⬛ now on the bucket       │
-│  Recent colours  ⬛ ⬛ ⬛ ⬛ ⬛ ⬛ ⬛ ⬛             │
+│                           Preview  [ card: Hotfix ] │
+│  Recent colours  ⬛ ⬛ ⬛ ⬛                       │
 │ ┌─ blue box ────────────────────────────────┐   │
-│ │ Very close to Accepted (#2e9e4f).         │   │
+│ │ ⬛ yours        ⬛ meaning: Accepted       │   │
+│ │ Almost the same as 'Accepted'.            │   │
 │ │ [ Use Accepted ]   [ Keep mine ]          │   │
 │ └───────────────────────────────────────────┘   │
 │                           [ Cancel ]  [ Apply ] │
 └─────────────────────────────────────────────────┘
+
+ When the pick is exactly a saved colour, the blue box reads instead:
+ │ ⬛ This is exactly 'Accepted'.                  │
+ │ Same colour code as the saved meaning           │
+ │ (palette: Working).                             │
+ │ [ Use Accepted ]   [ Keep mine ]                │
 ```
 
-When the pick is exactly a saved colour (the same code), or very close
-to one, a blue box shows the message with *Use <name>* and *Keep mine*.
-The box **always asks**, for both cases
+The blue box sits inside the dialog under *Recent colours*. It shows for both
+cases, exact and very close, and **always asks**
 (confirmed on the review call 2026-12-15, turn 164). *Use <name>* puts that meaning on the bucket and makes no try.
 *Keep mine* makes a try with the picked colour. The box compares the pick
-with the colours of the shown palette.
+with the colours of the meanings in the shown palette. It compares with the tries of other
+people too, because tries are shared. A very close try of a co-editor gets the same offer
+(confirmed on the review call 2026-12-15, turn 189).
 
-**How close is "very close".** Our pick is CIEDE2000 below 2
-(§12 holds the limit as open). CSS Color 4 states that one just noticeable
+**How close is "very close" (proposed; open question 5 in §12).** Our pick is CIEDE2000 below 2.
+The owner has not set the limit, and research is running. CSS Color 4 states that one just noticeable
 difference is 2
 ([CSS Color 4](https://www.w3.org/TR/css-color-4/)). A colour cleanup
 that merged near-duplicates used 2 as the limit
@@ -1585,29 +1592,38 @@ distance with 0.02, the value CSS Color 4 uses as one just noticeable
 difference ([CSS Color 4 §14.2](https://www.w3.org/TR/css-color-4/)).
 The research is in `colour_distance_research.md`.
 
-**Name colours… is one dialog, with no steps.** The person ticks tries,
-names each one, and confirms once. The dialog offers a merge only for
-lookalike tries that are **ticked**
-(confirmed on the review call 2026-12-15, turn 169). The merged meaning keeps the green the person picks. The
-dialog lists the most-used green first and ticks it by default
-(confirmed on the review call 2026-12-15, turn 196). The buckets of every merged try then store the one meaning.
+**Name colours… is one dialog, with no steps.** The person ticks look-alike tries, names each
+row, merges, and saves once. Nothing is ticked by default. Look-alike tries are grouped, for
+example *"These 3 greens look alike"*. Each group has a button, *Make the ticked ones one colour*.
+The dialog offers a merge only for look-alike tries that are **ticked**
+(confirmed on the review call 2026-12-15, turn 169). The merged meaning keeps the green the person picks.
+The dialog lists the most-used green first and selects it
+(confirmed on the review call 2026-12-15, turn 196). Each merged row has *Undo merge*.
+The dialog ends with *Back* and *Save*. The buckets of every merged try then store the one meaning.
 A named meaning gets its colour in the shown palette only. Other palettes
-show grey for it until someone gives it a colour there.
+show grey for it until someone gives it a colour there (proposed; open question 1 in §12).
 
 ```
 ┌── Name colours ─────────────────────────── ✕ ──┐
-│ ☑ ⬛ #3fb86a  used on 3   Name [ Needs review ]  │
-│ ☑ ⬛ #31a253  used on 1   Name [ Needs review ]  │
-│ ☐ ⬛ #c0392b  used on 2   Name [                ]│
-│ ┌─ merge the ticked lookalikes ───────────────┐ │
-│ │ Keep which green?                           │ │
-│ │ ◉ #3fb86a  (most used)   ○ #31a253          │ │
+│ ⬛ #8e44ad  on 1 bucket   Name [ experiment ]    │
+│ ┌─ These 3 greens look alike ─────────────────┐ │
+│ │ ☑ ⬛ #2e9e4f  on 3 buckets                   │ │
+│ │ ☑ ⬛ #31a253  on 1 bucket                    │ │
+│ │ ☐ ⬛ #3fb86a  on 2 buckets                   │ │
+│ │ [ Make the ticked ones one colour ]         │ │
 │ └─────────────────────────────────────────────┘ │
-│                        [ Cancel ]  [ Name them ] │
+│ Result after the merge:                          │
+│ ⬛ 2 greens → 1  on 4 buckets   Name [ done ]    │
+│    Undo merge                                    │
+│ ⬛ #3fb86a  on 2 buckets        Name [ review ]  │
+│                              [ Back ]  [ Save ]  │
 └──────────────────────────────────────────────────┘
 ```
 
-**Merge suggestions** use CIEDE2000 below 3. They are suggestions only,
+The kept colour is #2e9e4f, the one on the most buckets. The lighter green, #3fb86a, was
+not ticked, so it stays its own meaning, here *review*.
+
+**Merge suggestions** (proposed; open question 5 in §12) use CIEDE2000 below 3. They are suggestions only,
 and the person confirms. The basis is the default of 3 in
 [stylelint's no-indistinguishable-colors rule](https://app.unpkg.com/stylelint@6.7.1/files/src/rules/no-indistinguishable-colors/README.md)
 and [grunt-colorguard](https://github.com/elliottwilliams/grunt-colorguard).
@@ -1618,8 +1634,8 @@ Small swatches hide differences, so the net is a little wider than the
 merging and deleting a meaning each undo with one Ctrl+Z
 (confirmed on the review call 2026-12-15, turn 189).
 
-**Over a multi-selection** the picker is the same popover, opened from
-the card menu's `Colour 6…`. Its title names the count, an entry used by
+**With a multi-selection** the picker is the same popover, opened from
+the card menu's `Colour 6…`. Its title names the count, a meaning used by
 every member is ticked, one used by some is marked as partial, and
 choosing applies to all. This is the tag picker's behaviour and the same
 reading applies — except that a bucket carries exactly one colour, so
@@ -2185,7 +2201,7 @@ which is why it sits at the top, where it is read before the tree.
                    one truth
 ```
 
-The `✎` opens the meanings and palettes screen (§9.5). Counts are per bucket, and because a
+The `✎` opens the board meanings screen (§9.5). Counts are per bucket, and because a
 bucket carries one colour they sum to the board's total.
 
 #### Filtering
@@ -2748,71 +2764,75 @@ longer true.
 
 ### 9.5 · Dialogs
 
-#### The meanings and palettes screen
+#### Board meanings
 
-A meaning is one row on the board's single list. Each row has a name, an
+A meaning is one row on the board's single list (proposed; open question 1 in §12). Each row has a name, an
 optional icon, and the colour that the shown palette gives it. A palette
-is only a colour theme: it gives each meaning a colour. The screen opens
-from the legend's `✎` and from the colour picker. The board meanings
-screen, with add a meaning, icon and colour, is
-(confirmed on the review call 2026-12-15, turn 179).
+is only a colour theme: it gives each meaning a colour. The screen is named *Board meanings*.
+It opens from the legend's `✎` and from the colour picker. It has add a meaning, icon and colour
+(confirmed on the review call 2026-12-15, turn 179). The screen has no palette switch.
+Switching is from the *Board palette* button on the board header (proposed; open question 2 in §12).
 
 ```
-┌── Meanings and palettes ────────────────────── ✕ ──┐
-│  Palette  [ Working ▾ ]   + New palette            │
-│ ┌────────────────────────────────────────────────┐ │
-│ │ ⬛ 📥  Inbox              12   🗑                │ │
-│ │ ⬛ ✅  Accepted            8   🗑                │ │
-│ │ ⬛ 🚫  Rejected            4   🗑                │ │
-│ │ ⬛ ⚠️  Needs example       3   🗑                │ │
-│ │ ▢  🧪  Testing             3   🗑   ← no colour  │ │
-│ └────────────────────────────────────────────────┘ │
+┌── Board meanings ───────────────────────────── ✕ ──┐
+│  icon   meaning              colour in Working  used │
+│  ⋮⋮ ·   Inbox            ✎   ⬛                 12  🗑│
+│  ⋮⋮ ✕   Rejected         ✎   ⬛                  4  🗑│
+│  ⋮⋮ ✓   Accepted         ✎   ⬛                  8  🗑│
+│  ⋮⋮ ■   Blocked          ✎   ⬛                  2  🗑│
+│  ⋮⋮ !   Urgent           ✎   ⬛                  1  🗑│
 │  [ + Add meaning ]                                  │
 │  ⓘ Colour is never the only signal — the name      │
 │    and icon carry it too.                           │
 └─────────────────────────────────────────────────────┘
 
- ONE MEANING                      THE BIN, NEXT TO THE ROW
- ┌──────────────────────────┐     ┌──────────────────────────────┐
- │ ⬛ [#c0392b]  colour in   │     │ "Rejected" is used by 4      │
- │               this palette│     │  buckets.                    │
- │ 🚫 [ pick… ]  icon, empty │     │  ○ Leave those 4 with no     │
- │               is fine     │     │    colour                    │
- │ [ Rejected           ]    │     │  ◉ Move them to…             │
- │ used by 4 buckets         │     │       [ Needs example ▾ ]    │
- └──────────────────────────┘     │  ○ Cancel                    │
-                                   │  ⓘ 1 of the 4 is in 🗑 Trash │
-                                   └──────────────────────────────┘
+ + ADD MEANING, NEXT TO THE BUTTON      THE BIN, NEXT TO THE BIN
+ ┌─────────────────────────────────┐    ┌───────────────────────────────┐
+ │ Add meaning                  ✕  │    │ Delete 'Blocked'?          ✕  │
+ │ Name [ Waiting ]  Icon [ ○ ]    │    │ 2 buckets use it.             │
+ │ Colour [ ⬚ ]                    │    │ All palettes lose it.         │
+ │ Colour goes into palette:       │    │ ◉ Move them to [ Rejected ▾ ] │
+ │ Working. Others: grey until     │    │ ○ Leave them with no colour   │
+ │ picked.                         │    │        [ Cancel ] [ Delete ]  │
+ │            [ Cancel ]  [ Add ]  │    └───────────────────────────────┘
+ └─────────────────────────────────┘
 ```
+
+On this screen `✎` renames a meaning, and every palette follows. `⋮⋮` drags a row to reorder it,
+and the order sets keys 1–9. The swatch edits the colour in the shown palette.
+The *Add meaning* pop-up has Name, Icon and Colour. It reads *"Colour goes into palette: Working.
+Others: grey until picked."* It ends with *Cancel* and *Add*
+(confirmed on the review call 2026-12-15, turn 179). Every pop-up on this screen opens next to the
+button that was clicked.
 
 **A meaning's id is random, never made from its name or its colour.**
 Adding a meaning mints an id once. A rename or a recolour never changes
 it. Two people who add *Reject* at the same moment get two meanings,
 never one id with two meanings. A bucket stores one meaning id and never
-a hex. The data behind the screen is (confirmed on the review call 2026-12-15, turn 190).
+a hex. The data behind the screen is a random id, a display name and an optional icon per meaning, and one colour per meaning in each palette (confirmed on the review call 2026-12-15, turn 189).
 
 Recolouring a meaning in the shown palette recolours every bucket that
 uses it, at once. Colours carry meaning, the legend counts them, and
 "select all red" becomes possible. Raw colour on each bucket gives none
 of that. Renaming *Rejected* to *Declined* touches one row.
 
-**A palette is a colour theme, and it is shared board state.** The board
+**A palette is a colour theme (proposed; open question 1 in §12).** The board
 shows one palette at a time. Palettes, meanings and tries are shared
 through live co-editing, like any other part of the board
 (confirmed on the review call 2026-12-15, turn 189). A meaning with no colour in the shown palette shows
 grey, and its row shows an empty cell instead of a swatch. Switching the
-palette recolours the whole board for everyone.
+palette recolours the whole board for everyone (proposed; open question 2 in §12).
+The person switches from the *Board palette* button on the board header (open).
 
 **Same colour on two meanings in one palette.** The screen warns with a
 mark on both rows. It never blocks the change
 (confirmed on the review call 2026-12-15, turn 189).
 
-**Deleting a meaning.** The bin sits on each row. A pop-up opens next to
-the row. The person moves the buckets to another meaning, or leaves them
-with no colour. The pop-up replaces the older remap wording.
-The pop-up's place and wording are open (§12). The usage count walks every
-root of this board, Trash and Archive included. That is why the pop-up can
-say that one of the four is in Trash. An unused meaning deletes without
+**Deleting a meaning (proposed; open question 3 in §12).** The bin sits on each row.
+A pop-up opens next to the bin that was clicked. It reads *"Delete 'Blocked'? 2 buckets use it.
+All palettes lose it."* The person picks *Move them to* with a meaning list, or *Leave them with
+no colour*. The buttons are *Cancel* and *Delete*. The usage count walks every
+root of this board, Trash and Archive included. An unused meaning deletes without
 confirmation.
 
 **Every action on this screen is one undo step**, and Ctrl+Z covers it
@@ -2822,7 +2842,7 @@ confirmation.
 deleted. A board with no meanings reads *"No meanings yet."* Two meanings
 sharing an icon is allowed but flagged. Text colour is derived from the
 hex by luminance, and a pairing that would be unreadable shows a warning.
-Which meanings and palettes a new board starts with is open (§12). Colour
+Which meanings and palettes a new board starts with is open (proposed; open question 4 in §12). Colour
 is never the only signal: the name and the icon carry it too.
 
 #### Opening a file, and merging
@@ -3024,14 +3044,13 @@ is not "held": each peer holds its own copy under its own lock (§10,
 index either; the switcher asks the tab that holds the lock.
 
 **The workspace key holds what is not a board**: the tag library, the
-palette library, the palette a new board starts with (`defaultPalette`),
-the layout tree and any named layouts, the key bindings, and the name you show in a live session
+layout tree and any named layouts, the key bindings, and the name you show in a live session
 (`presenceName`). It has a key of its own because otherwise each of
 those would be forced into one board, and the other boards would inherit
 or lose them.
 
 ```
- buckettree.workspace  { tags, palettes, defaultPalette,
+ buckettree.workspace  { tags,
                          layout, namedLayouts, bindings,
                          currentBoard, presenceName }
 ```
@@ -3040,8 +3059,8 @@ It is written on the same debounce as a board and read once at boot,
 before any board. **The workspace key and the index each have their own
 lock**, separate from every board's lock, and each write is
 read-merge-write: read the stored value, merge it entry by entry, then
-write. Workspace entries merge by their stamps: each tag, palette,
-named layout and binding by its own, and `defaultPalette`, the layout
+write. Workspace entries merge by their stamps: each tag,
+named layout and binding by its own, and the layout
 with its panel roster, `currentBoard` and `presenceName` each by its
 stamp in the workspace `meta`. Index entries keep, per
 board, the entry with the later `updated`. Two tabs on two boards that
@@ -3050,10 +3069,10 @@ edit. The rejected alternative wrote the whole key from memory, and the
 last tab to write silently undid the other's rename.
 
 **Which palette is active belongs to the board** (`activePalette`, §8.9),
-because classification is a property of the document. Switching the
-palette in the editor writes the board's `activePalette` only, as a stamped
-edit. `defaultPalette` in the workspace only chooses the palette a new
-board starts with. A board arriving from a file may carry embedded copies
+because classification is a property of the document. Changing the shown
+palette writes the board's `activePalette` only, as a stamped
+edit (proposed; open question 2 in §12). Which palette a new board starts with is open
+(proposed; open question 4 in §12). A board arriving from a file may carry embedded copies
 of tags; those merge into the workspace library entry by entry, by each
 entry's stamp (§10), rather than replacing it, since one document must not
 redefine everything else you own. Its meanings and palettes stay with that
@@ -3092,8 +3111,7 @@ counts only Sam's browser, and your other boards change with no count
 shown to anyone, so it must at least show you the count in the same
 toast. **Deleting the active palette** of a board, here or by a peer,
 makes that board fall back to its first remaining palette, written as a
-stamped edit of `activePalette`. Deleting the palette that is `defaultPalette`
-makes the first remaining palette the default. The last palette still
+stamped edit of `activePalette`. The last palette still
 cannot be deleted. The
 rejected alternative, boards owning their own tags, would make renaming
 *urgent* on one board leave it unchanged on every other.
@@ -3573,8 +3591,9 @@ the kind that owns it, and to that panel only.**
  density       a panel       the recipient's target canvas
  scope         a panel       the recipient's target canvas
  camera        a panel       the recipient's target canvas
- palette       the workspace merged into the library, never
-                             replacing it
+ palette       the board      the board's shown palette: board state, not a
+                             view item; whether a link carries it is open
+                             (proposed; open question 2 in §12)
 ```
 
 The target canvas (§5) is the target rather than all of them, because a
@@ -4118,7 +4137,8 @@ A disabled control with no reason is a bug report waiting to be filed.
    Shared view: filtered to 6 of 84 · 12 collapsed · view set
      to Compact                          [ Show everything ]
    2 buckets show grey: 'Rejected' has no colour in this palette
-     [ Pick a colour ] [ Switch palette ]
+     [ Pick a colour ] [ Switch palette ]   (button wording proposed;
+     open question 9 in §12)
 ```
 
 The status bar reports bucket count, maximum depth and the selected
@@ -4429,7 +4449,7 @@ that every replica computes the same way
 ([Kleppmann et al., *A highly-available move operation for replicated trees*](https://martin.kleppmann.com/papers/move-op.pdf)).
 `seen` lives in memory and is rebuilt on load from the highest `tick` in
 the workspace and in every document this tab has loaded, so it needs no
-storage of its own. The workspace counts because a tag or palette edit is
+storage of its own. The workspace counts because a tag edit is
 a library edit: a rename made on a board with high ticks must still
 outrank the library's last rename. Every stamp in the product comes from
 STAMP(): fields, definitions, `activePalette`, edges and the characters of
@@ -4506,9 +4526,9 @@ together. Then "absent" meant both "never set" and "cleared", and the
 older copy's colour came back on the next merge.
 
 **Definitions merge the same way.** Each palette (its name and each of its colours), each meaning
-(by its `key`) and each tag definition (by its `id`) carries one stamp,
+(by its `id`) and each tag definition (by its `id`) carries one stamp,
 and `activePalette` carries one in the board's top-level `meta`. Each is
-merged by MERGE-FIELD as one unit. Removing an entry or a tag writes
+merged by MERGE-FIELD as one unit. Removing a meaning or a tag writes
 `removed: true` under a new stamp rather than dropping it, so a copy that
 still has it cannot bring it back on the next merge.
 
@@ -5919,28 +5939,32 @@ path a live drag uses, so an agent can aim before it acts.
 These items are not rules yet. Each shows our pick. The review call of
 2026-12-15 did not confirm them.
 
-- **One list of meanings, palettes as colour themes.** Our pick: yes.
-  The owner called the general idea right and asked for more screens
-  (turns 165 and 172). The final yes is pending.
-- **How a new board starts.** Our pick: ready meanings *Inbox*,
-  *Rejected* and *Accepted*, with one starter palette.
-- **The "very close" limit.** Our pick: CIEDE2000 below 2. Merge
-  suggestions use below 3. The fallback is OKLab 0.02 and 0.03. Sources
-  are in §9.1. The owner said the limit needs thought (turn 189).
-- **Co-editor states.** Our pick: no special states, because palettes and
-  tries are shared. The only notice appears when someone switches the board
-  palette. It says who switched and offers Undo.
-- **The section name "Not saved yet".** Proposed at turn 131. No yes yet.
-- **The delete pop-up.** The pop-up next to the bin was redrawn for the
-  owner's "more contextual". No yes yet.
-- **Switching a palette and making a new palette.** The screens are new
-  and not reviewed.
-- **The board after Save.** The screen is new and not reviewed.
-- **The hint for a meaning with no colour in the shown palette.** The
-  owner found "Pick a colour for Blocked" weak. Our pick: the empty cell
-  shows `+` and is clickable.
-- **Whose recent colours.** Our pick: each person's, kept in the
-  workspace, eight at most. Not discussed.
+1. **One list of meanings, palettes as colour themes.** Our pick: yes.
+   The owner called the general idea right and asked for more screens
+   (turns 165 and 172). The final yes is pending.
+2. **Switching and making a palette.** The *Board palette* button on the
+   board header, *New palette* and *Edit palettes*. Our pick: switching
+   recolours the whole board for everyone. The screens are new and not
+   reviewed.
+3. **The delete pop-up.** The pop-up next to the bin was redrawn for the
+   owner's "more contextual". No yes yet.
+4. **How a new board starts.** Our pick: ready meanings *Inbox*,
+   *Rejected* and *Accepted*, with one starter palette. Where the starter
+   palette comes from is open.
+5. **The "very close" limit.** Our pick: CIEDE2000 below 2. Merge
+   suggestions use below 3. The fallback is OKLab 0.02 and 0.03. Sources
+   are in §9.1. The owner said the limit needs thought (turn 189).
+6. **Co-editor states.** Our pick: no special states, because palettes and
+   tries are shared. The only notice appears when someone switches the board
+   palette. It says who switched and offers Undo. The rest of the screen is new.
+7. **The section name "Not saved yet".** Proposed at turn 131. No yes yet.
+   Same colour on two meanings is allowed, with a warning (proposed at turn 131).
+8. **The board after Save.** The screen is new and not reviewed.
+9. **The hint for a meaning with no colour in the shown palette.** The
+   owner found the *Pick a colour* button weak (turn 180). Our pick: the empty
+   cell shows a clickable `+`.
+10. **Whose recent colours, and how many.** Our pick: each person's, kept in the
+    workspace, eight at most. Not discussed.
 
 ---
 
