@@ -364,10 +364,15 @@ The application's contract is with a browser, so it is tested in one.
             after the handover no operation is dropped as a repeat
             (new epoch). Three peers with the A-B link cut: B's
             edits reach A through C (forwarding). Two peers whose
-            boards differ with equal seqs re-sync within 20 s and
-            agree on strings and character ids. A peer away for 40 s
-            gets the kept operations on reconnect; one away for
-            6 min re-syncs. Peers whose clocks are 6 min or 3 days apart
+            boards differ with equal seqs re-sync at the next
+            compare (2 s while editing, 10 s idle) and agree on
+            strings and character ids. No receipt message is ever
+            sent and no operation is sent twice on one link while
+            it stays up. A peer away for 40 s, or for 6 min, gets
+            exactly the operations after its "I have" list, and
+            no more; a late joiner whose log is short gets the
+            whole board. A forwarded operation is sent to a
+            neighbour only after a compare shows the gap. Peers whose clocks are 6 min or 3 days apart
             work exactly as peers with equal clocks. A joiner's
             newer offline title reaches the others.
 ```
@@ -402,8 +407,9 @@ that one place.
 | named palette entries | at most 12; custom row shows 8 | §9.1 |
 | writer heartbeat | sent every 2 s; a frozen writer after 10 s with none | §10 |
 | presence | at most every 100 ms, heartbeat 2 s, fade 10 s, removed 30 s | §10 *Presence* |
-| delivery | acknowledge within 500 ms of receipt, re-send after 2 s, digest every 10 s | §10 *What is sent* |
-| kept operations | per peer, until acknowledged, left, or 5 min old | §10 *What is sent* |
+| delivery | each operation sent once; no receipts, no re-send timer | §10 *What is sent* |
+| compare | "I have" lists and board hash every 2 s while any operation was made or received in the last 10 s; every 10 s otherwise | §10 *What is sent* |
+| session log | every operation since this browser joined, kept until it leaves | §10 *What is sent* |
 | held delete | trashed by the same peer less than 10 s before | §10 *What is sent* |
 | snapshot | 16 KB chunks, join timeout 20 s | §10 *What is sent* |
 | live message | at most 1 MB | §10 *Security* |
@@ -4817,44 +4823,71 @@ DELETE by adding the entries to `deleted` and applying the deletion rule
 it had come inside a file. Those rules are order-free and repeat-safe: an
 operation that arrives twice, or after a newer one, changes nothing. The
 result never depends on the order of arrival. But every operation must
-arrive, so the channel follows five delivery rules:
+arrive, so the channel follows these delivery rules:
 
 ```
  DELIVERY
- 1 RELIABLE, IN ORDER PER SENDER. Data channels are opened reliable
-   and ordered. Each operation carries [replicaId, epoch, seq].
+ 1 RELIABLE, IN ORDER PER SENDER, SENT ONCE. Data channels are opened
+   reliable and ordered. Each operation is sent once to every peer
+   this browser is linked to, and carries [replicaId, epoch, seq].
+   There are no per-operation receipts and no re-send timer: while a
+   channel is up, the channel itself re-sends what a bad network
+   loses.
    epoch is 16 random bytes, new each time this browser joins or
    rejoins the session, a refresh and a writer handover included.
    seq counts up by one per operation sent in that epoch, from 1.
    A sender is the pair (replicaId, epoch); every rule below that
    says "per sender" means that pair.
- 2 ACKNOWLEDGE AND RE-SEND. A receiver acknowledges, per sender, the
-   highest seq it holds with no gap, within 500 ms of receiving it,
-   and sends the acknowledgement to EVERY peer, not only to the
-   sender. A sender keeps each operation for each peer in the
-   session until that peer has acknowledged it, until that peer
-   leaves explicitly (a leave message), or until the operation is
-   5 min old. It re-sends what is unacknowledged after 2 s.
-   "In the session" means joined and not left; presence fading
-   (30 s) does not remove a peer from it.
+ 2 (removed: replaced by rule 7. Receipts within 500 ms and a
+   re-send after 2 s are gone; what to send after a break is read
+   from the "I have" lists.)
  3 BUFFER WHAT CANNOT BE PLACED YET. An operation that names a bucket
    or a character this peer does not have waits in a pending buffer,
    and is applied when that bucket or character arrives. FIELD, TEXT
-   and a move never create a bucket by themselves.
- 4 FORWARD. A peer passes each operation it receives to the peers
-   that have not acknowledged it from that sender, as far as the
-   acknowledgements it has seen tell it, so one failed pair link
-   does not cut a peer off. Repeats are harmless.
- 5 ANTI-ENTROPY. Every 10 s each pair swaps a digest: per sender, the
-   highest seq held, and the board hash (below). A seq gap is filled
-   by rule 2. A hash that still differs when the seqs agree starts a
+   and a move never create a bucket by themselves. An operation that
+   still waits after one compare period (rule 5) makes this browser
+   ask the sender for a re-sync.
+ 4 FORWARD ON GAP. A peer forwards an operation to a neighbour only
+   when a compare (rule 5) shows that the neighbour lacks it. So one
+   failed pair link does not cut a peer off, and an operation is not
+   sent again to a neighbour that already has it. Repeats are
+   harmless.
+ 5 COMPARE. Per link, the two browsers swap their "I have" lists
+   (rule 7) and one board hash (below): every 2 s while anyone in
+   the session is editing, and every 10 s when nobody is. "Anyone is
+   editing" means that this browser has made or received an
+   operation in the last 10 s. A gap between the lists is filled by
+   rule 7. A hash that still differs when the lists agree starts a
    re-sync (below). An operation still pending after a re-sync names
    something no peer has; it is dropped and counted (Security).
- 6 RECONNECT. When a pair link comes back, each side first re-sends
-   the operations it kept for the other (rule 2). If it no longer
-   holds all of them, because some passed the 5 min age, it starts a
-   re-sync instead.
+ 6 RECONNECT. When a pair link opens or comes back, and on a join, a
+   refresh and a writer change, the two browsers first swap "I have"
+   lists (rule 7), and only then send live operations on it.
+ 7 SESSION LOG AND "I HAVE". Each browser keeps a session log: every
+   operation it has made or received since it joined, indexed by
+   (replicaId, epoch, seq). It keeps the log until it leaves the
+   session. An "I have" list holds, per sender, the highest seq the
+   browser holds with no gap before it. Given the other side's list,
+   a browser sends exactly the operations after those seqs, from its
+   log, and nothing else. If its log does not go back far enough, as
+   for a browser that joined later and holds only a snapshot of
+   what came before, it sends the whole board and starts a re-sync
+   (below) instead.
 ```
+
+**Where these rules come from.** The "I have" swap on connecting is the
+sync handshake of Yjs, where each side sends a state vector and gets back
+what it lacks
+([Yjs sync protocol](https://github.com/yjs/y-protocols/blob/master/PROTOCOL.md);
+[Yjs internals](https://github.com/yjs/yjs/blob/main/INTERNALS.md)), as in
+the browser mesh [y-webrtc](https://github.com/yjs/y-webrtc), which sends
+every update once over the data channel and uses no receipt. The
+periodic compare is the repair that Demers and others call anti-entropy:
+direct delivery first, and two peers comparing what they hold as the
+backup ([Demers et al., 1987, *Epidemic Algorithms for Replicated
+Database Maintenance*](https://ftp.mirrorservice.org/sites/www.bitsavers.org/pdf/xerox/parc/techReports/CSL-89-1_Epidemic_Algorithms_for_Replicated_Database_Maintenance.pdf)).
+The board hash is the end-to-end check: it finds a fault that no
+delivery layer can see.
 
 **A re-sync** is the repair for two copies that disagree. The two peers
 swap their board documents and merge them by the merge in this section,
@@ -4874,7 +4907,7 @@ as `[bucket id, parent, counter, tick, replicaId, index]`, every
 `deleted` entry, and every definition as `[list, id, stamp, SHA-256 of
 its value]`. It includes the value hashes because two equal stamps with
 different values would otherwise hash the same. Two builds that compute
-it differently re-sync every 10 s forever, so the input is part of the
+it differently re-sync at every compare forever, so the input is part of the
 requirement.
 
 **Every new link starts with HELLO.** When a pair link opens, each side
@@ -4920,10 +4953,13 @@ delivery layer whose only job is that every operation arrives. One
 rejected alternative was a separate live protocol whose ordering decided
 the result. It would be a second definition of "what the board is" that
 could disagree with the first. The other trusted the channel with no
-acknowledgement and no repair: one lost operation, an operation for a
+repair: one lost operation, an operation for a
 bucket whose create had not arrived, or one failed pair link in the mesh
 left two peers different for the rest of the session, with nothing to
-detect it.
+detect it. A third was a receipt for every operation with a re-send
+after 2 s. Over a channel that already re-sends, it only added
+duplicates, and it could not say what to send after a break; the "I have"
+lists do.
 
 Edge counters behave better live than on exchange. A peer sees the other
 moves as they happen, so "one more than the highest counter seen" almost
@@ -4942,6 +4978,10 @@ plain string does not have, and it could not be placed. The joiner
 buffers operations from the other peers until the snapshot is merged,
 then applies the buffer by the delivery rules above.
 
+**The snapshot carries the sender's "I have" list**, so the joiner knows
+which operations the snapshot already holds and asks only for those after
+it. A first join is a reconnect with an empty list.
+
 **The snapshot travels in chunks.** It is sent in chunks of 16 KB, each
 with a sequence number and the total, then reassembled and validated
 before it is merged, because a data channel does not carry one large
@@ -4952,8 +4992,8 @@ after 20 s shows *"Could not get the board from the session.
 **A rejoin never asks.** A browser whose view document for this board
 already holds this session's key (`live`, below) is rejoining: after a
 refresh, a dropped network or a writer handover. It merges the
-snapshot with no question, under a new epoch (DELIVERY rule 1), and
-sends back what beats the snapshot (below). The question that follows is
+snapshot with no question, under a new epoch (DELIVERY rule 1), swaps
+"I have" lists (rule 7), and sends back what beats the snapshot (below). The question that follows is
 only for a first join from a link.
 
 **A first joiner who already has this board is asked first** (the same
@@ -5460,6 +5500,8 @@ one with a new link. Names are typed by each person and are not checked.
   it slow down, and what replaces it then.
 - **Memory per character** typed in a session, before the 4 KB budget is
   tested against real typing.
+- **How long "editing" lasts.** The compare runs every 2 s until 10 s
+  after the last operation, then every 10 s. The 10 s is a proposal; it is not measured against real sessions.
 - **How far a live tick may jump.** A tick more than 1,000,000 above the
   highest one this browser has seen is refused, so one faulty browser
   cannot push every later tick to the largest exact integer. The number
