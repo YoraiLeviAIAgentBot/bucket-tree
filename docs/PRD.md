@@ -146,8 +146,8 @@ their own obsolescence.
 | **target canvas** | the canvas that a control outside any panel acts on: the active panel if it is a canvas, otherwise the canvas that was active last. The toolbar's zoom, Fit, Reset view and density, the `F` key, a click on an outline row and a share link's view items all act on it. |
 | **editing** | a bucket's title or body open as a text field. In this document "focus" means only keyboard focus inside a text field or a control. |
 | **stamp** | `[tick, replicaId]` on one field or definition: who wrote it, and in what order (§10, STAMP). A tick is a counter, never a time. |
-| **edge** | a bucket's place: its parent and its fractional index among its siblings, merged as one fact (§10). |
-| **counter**, **rank** | an edge's counter is one more than the highest the writer has seen on that bucket. An edge's rank is (counter, tick, replicaId), compared in that order (§10, LATER-EDGE). |
+| **edge** | a bucket's place: its parent and its fractional index among its siblings, written as one field under one stamp. It is the only record of a move (§10, MOVE ORDER). |
+| **counter**, **rank** | (removed: replaced by the stamp. There is no per-bucket move counter. An edge's rank is its stamp, compared by LATER, §10.) |
 | **fractional index** | a string key that sorts between its neighbours, so an insertion never renumbers a sibling (§10). |
 | **tombstone** | a character erased during a live session, kept so later inserts can still find their place (§10). Never stored in a board. |
 | **view document** | this browser's private document for one board: view state, a layout override, share toggles and a live session key (§8.1). Never merged, never sent. |
@@ -346,7 +346,25 @@ The application's contract is with a browser, so it is tested in one.
             every merge order, one board), and a wall clock set
             to any time, even days off, on any 2 of 3 replicas
             still loses no edit that a replica had seen, and changes
-            no winner (STAMP). The board hash: two
+            no winner (STAMP). Move tests (MOVE ORDER), each run with
+            the moves delivered in every order: (1) crossed moves, Dana
+            drops A into B while Sam drops B into A: all replicas end
+            with the same tree, no bucket in a loop, every bucket
+            reachable from a root, exactly one move skipped, and the
+            skipped person's notice names the other person and the
+            bucket; (2) three people: Dana moves A into B, Sam moves B
+            into C, Lee moves C into A, all at the same moment: all
+            replicas agree, no loop, the later moves that would close
+            it are skipped, nobody's bucket disappears; (3) a late
+            move: a move with an old stamp arrives after three later
+            moves of other buckets, including one into the moved
+            bucket, and the board equals the board of the same four
+            moves delivered in stamp order; (4) a move into the
+            bucket's own child is skipped on every replica and writes
+            nothing; (5) two people drop different buckets at the same
+            spot in one parent: the same order on every replica, the
+            replica id deciding; (6) no edge holds a per-bucket counter
+            edge, and a file that holds one is read without it. The board hash: two
             replicas that hold the same board compute the same
             hash, and two equal stamps with different values give
             different hashes. Milliseconds, no browser.
@@ -454,7 +472,7 @@ named **roots**.
   "tags":     [ /* … each definition stamped */ ],
   "meta":     { "activePalette": [1, "019f8c-a3e1"] },
   "deleted":  [ { "id": "019f…-e5",    // emptied from Trash, forever
-                  "rank": { "counter": 4, "tick": 12,
+                  "rank": { "tick": 12,
                             "replicaId": "019f8c-a3e1" } } ],
   "rootsOmitted": [ "trash" ]       // only in an export that left a root out
 }
@@ -470,8 +488,8 @@ break "one replicaId, one writer", which every stamp rule in §10 assumes.
 
 **`deleted` is how a hard delete survives a merge.** Emptying Trash
 removes the buckets and adds one entry per removed bucket to `deleted`:
-its id, and the rank of the edge it held at that moment (§10,
-LATER-EDGE). Every merge takes the union of both sides' entries and drops
+its id, and the rank (the stamp) of the edge it held at that moment (§10,
+MOVE ORDER). Every merge takes the union of both sides' entries and drops
 every bucket the list names, wherever that bucket sits in either copy
 (§10, *A deletion always wins*). Without the list, a copy made before the
 empty, such as a file exported last week, would bring every emptied
@@ -530,7 +548,7 @@ A node carries `id`, `title`, `body`, `children`, `tags`, an optional
     "body":   [3, "019f8c-a3e1"],
     "tags":   [4, "019f8c-a3e1"],   // the set, as one field
     "render": { "color": [6, "019f8c-b7f2"] },
-    "edge":   { "parent": "…-a1", "counter": 7,
+    "edge":   { "parent": "…-a1",
                 "tick": 9, "replicaId": "019f8c-a3e1",
                 "index": "a0V" }   // FRACTIONAL, a string
   }
@@ -714,8 +732,8 @@ return a bucket to where it came from, by one named rule:
 
 Restoring from a menu and dragging out of Trash or Archive use
 RESTORE-PLACE. A merge never re-homes a bucket by writing: a bucket whose
-parent is absent is placed at render time (§10, the render-time repair,
-step 1a). Unwrap also
+parent is absent is placed at render time (§10, MOVE ORDER,
+rule 5). Unwrap also
 records `promotedChildren`, so restoring can offer to re-gather them.
 It lives under `render` because `render` travels on export: a trashed
 subtree sent to somebody else still knows where it belonged.
@@ -981,10 +999,9 @@ root carries the field and can never be given a value in it.
                    "pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
     "replicaId": { "type":"string", "minLength":1 },
     "rank": {
-      "type":"object", "required":["counter","tick","replicaId"],
+      "type":"object", "required":["tick","replicaId"],
       "additionalProperties": false,
       "properties": {
-        "counter":   { "type":"integer","minimum":0 },
         "tick":        { "type":"integer","minimum":0 },
         "replicaId": { "$ref":"#/$defs/replicaId" } } },
     "stamp": {
@@ -1040,12 +1057,11 @@ root carries the field and can never be given a value in it.
                     "additionalProperties":{ "$ref":"#/$defs/stamp" } },
         "edge": {
           "type":"object",
-          "required":["parent","counter","tick","replicaId","index"],
+          "required":["parent","tick","replicaId","index"],
           "additionalProperties": false,
           "properties": {
             "parent":    { "oneOf":[{"$ref":"#/$defs/uuid"},
                                     {"type":"null"}] },
-            "counter":   { "type":"integer","minimum":0 },
             "tick":        { "type":"integer","minimum":0 },
             "replicaId": { "$ref":"#/$defs/replicaId" },
             "index":     { "type":"string","minLength":1 }
@@ -2826,7 +2842,7 @@ With fewer than two children the menu is **disabled with a reason**
 rather than absent, so its position stays learnable.
 
 **Two people sorting one container at once** each write one edge per
-child, and each child resolves on its own by LATER-EDGE, so the result
+child, and each child resolves on its own by its stamp (MOVE ORDER), so the result
 can mix the two orders. That is stated rather than hidden: the merge
 raises one notice for the container, *"Dana and you sorted Accepted at
 the same time; the order mixes both.  [ Sort again ]"*, never one toast
@@ -3071,7 +3087,7 @@ only (§9.11).
 **Undo never rewinds; it writes.** An entry records the values and edges
 its gesture replaced. Undo writes them back as **new edits with fresh
 stamps**, and redo does the same with the values the gesture wrote. A
-move back is a new edge with a counter higher than any seen. Undoing a
+move back is a new edge with a new stamp, later than any seen. Undoing a
 create, a paste, a duplicate or an import moves what it made to Trash,
 because every removal is a move (§8.4); redo moves it back. **A bucket
 that now holds someone else's work is skipped**: one that another
@@ -3100,7 +3116,7 @@ under an entry just as a peer can.
 **Undo of a merge** uses the same test with what the merge left. A merge
 must install the file's own stamps to converge, so no field it changed
 carries a stamp of yours. Its entry therefore records, for every field
-and edge it changed, the stamp or rank it left in place and the value it
+and edge it changed, the stamp it left in place and the value it
 replaced, and for every bucket it added, the stamps and edge that
 bucket arrived with. Undo writes the replaced values back as new stamped
 edits where the field still holds the recorded stamp, moves an added
@@ -4276,12 +4292,13 @@ permits several would arrive and make that layer redundant.
 | two people edit different fields | both survive |
 | two people edit the same title | one edit is discarded. The result is a real title a human typed, and the merge says what it replaced |
 | two people type in the same title or body at once, in a live session | both survive, character by character (*Live co-editing*) |
-| move against move | resolved **deterministically**, not **correctly**. One person's move is discarded, because no tree has B inside A and A inside B at once |
+| move against move | resolved **deterministically**, not **correctly**. Moves apply in stamp order, and a move that would put a bucket inside itself is skipped on every copy, because no tree has B inside A and A inside B at once (MOVE ORDER) |
 
 That last row is the honest limit and the product states it rather than
-letting "we merge" imply more than it delivers. Cycle resolution is
-**render-time and deterministic** — a node that would be unreachable is
-reattached rather than orphaned. The alternative was measured: the
+letting "we merge" imply more than it delivers. The skip is
+**deterministic and the same on every copy**, and the person whose move
+was skipped is told (MOVE ORDER). A bucket is never left unreachable. The
+alternative was measured: the
 common flat-map workaround for Yjs, given two
 concurrent cycle-forming moves, reported successful convergence with
 three of four nodes unreachable from the root and nothing thrown. The
@@ -4353,7 +4370,7 @@ far-ahead time is carried into every concurrent conflict she is part of. With a 
 carries a higher tick than anything he had seen, so it wins. Between two
 writes that did not see each other, the higher tick wins, and a tie goes
 to the greater replicaId. That costs at most one edit, and the merge
-notice names it. Structure is protected by the counter below.
+notice names it. Structure is protected by the move order below.
 
 **Fields merge independently.** Each of `title`, `body`, `tags` and each
 key of `render` carries its own stamp, so two people editing different
@@ -4402,7 +4419,7 @@ merged by MERGE-FIELD as one unit. Removing an entry or a tag writes
 still has it cannot bring it back on the next merge.
 
 **A deletion always wins.** The merged `deleted` is the union of both
-sides' entries; for one id, the entry with the higher `rank` is kept.
+sides' entries; for one id, the entry with the later `rank` (stamp) is kept.
 After edges and fields are merged, every bucket that an entry names is
 dropped from the result, wherever it sits: in Trash, outside it, or in
 an old copy that never saw it trashed. The result therefore depends only
@@ -4428,32 +4445,31 @@ between the two is the owner's to confirm (*Open questions*, below).
 
 A bucket whose parent was dropped this way, because someone moved or
 created it under a bucket that was emptied meanwhile, has an edge whose
-parent is absent. The render-time repair below places it, and the merge
+parent is absent. MOVE ORDER (rule 5, below) places it, and the merge
 notice names it.
 
-**Edges merge as a unit, and they do not use the stamp rule.** A bucket's
-parent and its position among siblings are one fact — moving a bucket to
-a new parent at a new position is one act, and splitting it would let a
-merge invent a placement neither person made.
+**An edge is one field with one stamp.** A bucket's parent and its
+position among siblings are one fact — moving a bucket to a new parent at
+a new position is one act, and splitting it would let a merge invent a
+placement neither person made. The edge carries a stamp from STAMP(), the
+board-wide counter above, like every other write. **There is no counter
+kept for each bucket.** The old rule counted moves bucket by bucket, so a
+move of A and a move of B could not be compared with each other, and a
+cycle needs exactly that comparison.
 
 ```
- edge = { parent, counter, tick, replicaId, index }
-
- LATER-EDGE(a, b)
-   if a.counter ≠ b.counter → the greater counter
-   if a.tick    ≠ b.tick    → the greater tick
-   otherwise                → the greater replicaId, as bytes
+ edge = { parent, index, tick, replicaId }     -- the stamp is
+                                                  [tick, replicaId]
+ RANK(edge) = its stamp, compared by LATER (above)
 ```
 
-`counter` leads because it is causal. Neither it nor `tick` is a time. **Rank is
-therefore not time**: an edge with a higher counter can be older by the
-wall clock, and "the higher-ranked edge" below never means "the newer one".
-A replica
-sets a moved bucket's counter to **one more than the highest counter it
-has ever seen on that bucket**, so a move made after seeing someone
-else's move always outranks it, whatever the two clocks say. `tick` and
-`replicaId` only ever break a tie between two genuinely concurrent
-moves.
+**Rank is not time**: an edge with a higher tick can be older by the wall
+clock. A move made after seeing someone else's move always outranks it,
+whatever the two clocks say. Two moves that did not see each other are
+ordered by tick, then by replicaId, and every copy gets the same order.
+This one order covers moves of different buckets as well as moves of one
+bucket. For two moves of one bucket, the later stamp is the move that
+stays.
 
 **`index` is a fractional index**: a string that sorts between its
 neighbours, so an insertion never renumbers a sibling and therefore
@@ -4480,9 +4496,11 @@ never turns one insertion into an edit of every bucket after it.
 
 Two replicas inserting concurrently at the same place can generate the
 **same** key. That is legal and expected, and it is why the sort is
-`(index, then id)` rather than `index` alone. Ties break on the bucket's
-uuid, which is unique by construction, so sibling order is total on both
-sides without any coordination.
+`(index, then replicaId of the edge's stamp, then id)` rather than `index`
+alone. The replica id is the first tiebreak, so two people who drop a
+bucket at the same spot see the same order on every copy. The last
+tiebreak is the bucket's uuid, which is unique by construction, so
+sibling order is total on both sides without any coordination.
 
 **Equal keys are rebalanced when someone inserts between them.**
 GENERATE needs `before` lower than `after`. When the gap a drop names
@@ -4491,64 +4509,86 @@ lies between two siblings with equal keys, or `before` is not lower than
 sibling, and every later sibling with that same key, to fresh keys
 strictly between `before` and the next strictly greater key (or the
 highest bound). Each re-key is a new edge for that sibling, with the same
-parent and **the same counter**, and a new `tick` from STAMP(), written by
+parent, and a new stamp from STAMP(), written by
 the same gesture and in the same undo entry. Then GENERATE runs between
 `before` and the re-keyed sibling. The drop indicator showed the drop as
-legal, and this keeps it legal. **A re-key never outranks a real move.**
-It beats only the sibling's own edge at that counter, by `tick`. A
-concurrent move of that sibling by someone else raises the counter, so
-it always wins, and the re-key is lost with no effect on anyone's work:
-the new bucket keeps its key, which is still between its neighbours. The
-rejected rule raised the counter on a re-key. Then a re-key and a
-concurrent move had the same counter, the tick decided, and Sam's move
-of the sibling could be undone by Dana's drop next to it, with no notice
-and with Sam's own undo then skipping it. The
+legal, and this keeps it legal. **A re-key is an ordinary edge write.** It changes only the sibling's
+`index`, but it carries a stamp like any move. If its stamp is later
+than a concurrent move of that sibling, the re-key stays and that move is
+replaced, and the person who made the move gets the normal "replaced
+yours" notice (*Conflicts people can see*, §10). The earlier rule kept a
+re-key from ever outranking a move by reusing the bucket's move counter;
+that counter is gone (*Open questions*, §10, asks for a better guard). The
+The
 rejected alternative, a replica-unique suffix on every key, prevents
 equal keys but lengthens every key on every board, to fix a case that
 needs two people inserting at one spot at one moment.
 
-**Cycles are resolved at render time and the stored document is not
-modified.** A merge can produce A inside B and B inside A, because each
-move was legal where it was made.
+**MOVE ORDER: every copy applies moves in stamp order, and a move that
+would put a bucket inside itself is skipped.** A merge can meet A moved
+into B by one person and B moved into A by another, because each move was
+legal where it was made. Applied both ways, A is inside B inside A and
+both buckets leave the board. The rule that prevents it is the one the
+literature proves for replicated trees
+([Kleppmann et al., *A highly-available move operation for replicated trees*, 2021](https://martin.kleppmann.com/papers/move-op.pdf)):
 
 ```
- 1  Merge every edge by LATER-EDGE. Do not check for cycles yet:
-    a cycle is a property of the SET of edges, not of any one.
- 1a An edge whose parent id is absent from the board is read as
+ 1  Every move has a stamp (one STAMP() per move, one stamp for the
+    parent and the position together). Every copy sorts the moves
+    it knows by LATER, oldest first, and applies them in that
+    order. The same moves in any arrival order give the same board.
+ 2  A move that arrives late, with a stamp older than moves the
+    copy has already applied, is placed by order: the copy undoes the
+    later moves, applies the late one, and applies the later ones
+    again. The person sees the final board, not the steps.
+ 3  A move is SKIPPED, with no effect, when its new parent is the
+    bucket itself or one of the bucket's own descendants, as the
+    board stands at that point in the order. Every copy checks the
+    same point in the same order, so every copy skips the same
+    moves. Of two moves that clash, the one with the earlier stamp
+    stays and the later one is skipped.
+ 4  A skipped move leaves the bucket where the move before it put
+    it. The skipped move writes nothing that another copy keeps.
+ 5  An edge whose parent id is absent from the board is read as
     a child of the primary root's top level, sorted by (index,
-    id) like any sibling. Nothing is written. This covers a parent
-    emptied from Trash, a parent that only another copy has, and
-    the top of a node file. The merge notice names such buckets:
-    "2 buckets lost their parent and are at the top level".
+    replicaId, id) like any sibling. Nothing is written. This covers a
+    parent emptied from Trash, a parent that only another copy has,
+    and the top of a node file. The merge notice names such
+    buckets: "2 buckets lost their parent and are at the top level".
     The next move of the bucket writes a real edge.
- 2  Walk from each root. Any bucket not reached is in a cycle or
-    hangs off one.
- 3  Take the cycles one at a time, in ascending order of the
-    smallest bucket id in each. In a cycle, take the edge whose
-    LATER-EDGE rank is HIGHEST and do not follow it. Usually that
-    is the most recent move, but rank is counter first, not time.
-    Walk again after each suppression, because one suppression
-    can break more than one cycle.
- 4  The bucket whose edge is suppressed reattaches at the top
-    level of the primary root. Every bucket in a cycle is
-    unreachable from every root, so no bucket along the
-    suppressed edge could hold it.
- 5  Its position among its new siblings is its own index, sorted
-    by the same (index, id) rule as everyone else.
 ```
 
-Step 3 suppresses the highest-ranked edge rather than the lowest so that
-the **established structure survives** and one person's move, usually
-the most recent, is the one discarded — which matches the honest limit already stated and
-is the outcome a user can reason about. Step 4's placement at the primary root is
-what guarantees the property that matters most: **no bucket is ever
-unreachable.** A node hidden inside a cycle is a node the board does not
-render and the user cannot find, which is precisely the failure measured
-in the flat-map experiment.
+A move from a file or a share link is one move per bucket: the bucket's
+edge, with its stamp. A live session also keeps the moves it has seen, so
+rule 2 can undo and apply them again. A copy that has only a file knows
+one edge per bucket, so a skipped edge has no earlier place to fall back
+to; until the open question on this is answered, such a bucket is placed
+at the top level of the primary root, with the notice of rule 5.
 
-Because suppression is render-time, restoring the missing edge later
-requires no repair pass: the next move writes a new edge with a higher
-counter and the cycle simply stops existing.
+**What the person sees.** The person whose move was skipped sees the
+bucket where the shared board has it now, and a notice says why, naming
+the other person and the bucket:
+
+```
+ ┌──────────────────────────────────────────────────────────────┐
+ │ Your move of 'A' was not done: Sam moved 'B' into 'A' at the │
+ │ same moment.                                                 │
+ └──────────────────────────────────────────────────────────────┘
+```
+
+It is a toast with the usual lifetime (§9.10), and for a skip found in
+a merge it is one row of *What the merge replaced*. It has no button. The
+existing buttons do not fit: *[ Move it back ]* and *[ Restore ]* would
+repeat the same move, and the same move is skipped again while B is
+inside A. Once B has been moved out, the person drags A again. The notice
+says "at the same moment" only when the two moves did not see each other;
+when the other move came first, it says *"… because 'B' is already inside
+'A'."* The notice never says "after", because the order is by stamp, not
+by time.
+
+Because a skipped move writes nothing that stays, there is no repair
+pass: the next move of the bucket writes a new edge with a later stamp
+and is judged on its own.
 
 **A copy of this board merges by role.** When a board document from a
 copy of this board is merged (a duplicate or a separate board made
@@ -4560,8 +4600,10 @@ this board does not have.
 
 **Every read uses the rendered tree.** `parent`, `ancestors`, `depth`,
 `path`, `outline`, `count`, the filter and the never-into-your-own-subtree
-check all read the tree as rendered, after this repair. A walk over the
-stored edges could loop forever on a cycle.
+check all read the tree as rendered, after the move order has been
+applied. A hand-edited file can hold a cycle that no replica made; it is
+the same case, and the same order skips the move that closes it. A walk
+over the stored edges could loop forever on a cycle.
 
 ### After a merge, the user is told what it cost
 
@@ -4802,7 +4844,7 @@ about the board:
          each key of render, and tags (the whole set). No value
          means a clear (§10, MERGE-FIELD). Title and body travel
          as TEXT, never as FIELD (below)
- EDGE    { bucket, edge: { parent, counter, tick, replicaId, index },
+ EDGE    { bucket, edge: { parent, tick, replicaId, index },
            node? }
          create · move · reorder · trash · restore · archive. A
          create carries `node`: the new bucket's fields and stamps,
@@ -4817,7 +4859,7 @@ about the board:
          typing, and every whole-value write (below)
 ```
 
-A receiving peer applies each one with MERGE-FIELD or LATER-EDGE, or for
+A receiving peer applies each one with MERGE-FIELD, or for an EDGE by MOVE ORDER (stamp order, a late move placed by undo and redo, a move into itself skipped), or for
 DELETE by adding the entries to `deleted` and applying the deletion rule
 (*A deletion always wins*, above), exactly as if
 it had come inside a file. Those rules are order-free and repeat-safe: an
@@ -4903,7 +4945,7 @@ notice.
 **The board hash** is SHA-256 over the canonical JSON (keys sorted, no
 whitespace, UTF-8) of four sorted lists: every field as `[bucket id,
 field name, stamp, SHA-256 of the value's canonical JSON]`, every edge
-as `[bucket id, parent, counter, tick, replicaId, index]`, every
+as `[bucket id, parent, tick, replicaId, index]`, every
 `deleted` entry, and every definition as `[list, id, stamp, SHA-256 of
 its value]`. It includes the value hashes because two equal stamps with
 different values would otherwise hash the same. Two builds that compute
@@ -4961,10 +5003,12 @@ after 2 s. Over a channel that already re-sends, it only added
 duplicates, and it could not say what to send after a break; the "I have"
 lists do.
 
-Edge counters behave better live than on exchange. A peer sees the other
-moves as they happen, so "one more than the highest counter seen" almost
-always outranks the move just made by someone else. Two moves rank by
-tick only when neither person had seen the other's move.
+Stamps behave better live than on exchange. A peer sees the other
+moves as they happen, so "one more than the highest tick seen" almost
+always outranks the move just made by someone else. Two moves are
+ordered by tick, then replicaId, only when neither person had seen the
+other's move. Those are the moves MOVE ORDER can skip: a pair that
+cross, A into B and B into A, is the case it exists for.
 
 **A late joiner gets a full snapshot, then the stream.** The joiner asks
 any one peer for its whole board document, the same document a file
@@ -5028,7 +5072,7 @@ three outcomes are just as different here. After a merge, anything that
 merge replaced raises the normal *what the merge replaced* notice,
 because those are edits the joiner did not see happen. **The joiner then
 sends back what beats the snapshot**: the buckets, fields, edges and
-definitions whose stamps or ranks are higher than the snapshot's. So the
+definitions whose stamps are later than the snapshot's. So the
 others receive whatever the joiner edited alone, and merge it by the
 same rules. A joiner with nothing newer sends nothing.
 
@@ -5173,7 +5217,7 @@ different character ids.
          read the result depth-first from START.
  counter one more than the highest counter seen in this field,
          derived ids included: the same "outrank what you have
-         seen" rule the edges use
+         seen" rule every stamp uses
  CHARACTER one Unicode code point. A caret never sits inside a
          grapheme, so nobody can type between the code points of
          one emoji or one accented letter
@@ -5282,8 +5326,8 @@ alone too, where a merged file plays the part of another person:
                is told who changed it.
  CREATES       undoing a create skips a bucket that now holds
                someone else's work (§9.6), and names it.
- MOVES         a move is undone by a new move back, with a counter
-               higher than any seen, and only if the bucket's edge is
+ MOVES         a move is undone by a new move back, with a new
+               stamp later than any seen, and only if the bucket's edge is
                still the one this person wrote. Otherwise skipped.
  REDO          the same rules: it applies only where the stamp is
                still the one the undo wrote.
@@ -5351,13 +5395,13 @@ after reconnecting, and a re-sync. What is left are the cases where a person's o
 overruled while they watch:
 
 ```
- TWO MOVES OF    The higher counter wins (LATER-EDGE). The loser
+ TWO MOVES OF    The later stamp wins (MOVE ORDER). The loser
  ONE BUCKET      sees the bucket move to the winner's place, and a
                  toast says "Sam's move of Review to Rejected
                  replaced yours  [ Move it back ]". Moving it back is
-                 a new move with a higher counter, so it is sent like
-                 any other. The toast never says "after": rank is
-                 counter first, not time.
+                 a new move with a later stamp, so it is sent like
+                 any other. The toast never says "after": the order is
+                 by stamp, not by time.
 
  TRASH UNDER     Dana moves a bucket to Trash while Sam edits inside
  AN EDITOR       it. The trash is a move (an edge); Sam's edit is a
@@ -5374,12 +5418,14 @@ overruled while they watch:
                  [ Bring them back ], include every child it holds
                  now, also those added after it was trashed.
 
- A CYCLE         Dana moves A into B while Sam moves B into A. Each
-                 move was legal where it was made. The render-time
-                 rule above suppresses the higher-ranked edge (by
-                 counter, not by time), so no bucket becomes
-                 unreachable. The person whose move was
-                 suppressed is told, as for two moves of one bucket.
+ A CYCLE         Dana moves A into B while Sam moves B into A.
+                 Each move was legal where it was made. Every copy
+                 applies the two in stamp order (MOVE ORDER): the
+                 earlier one stays, the later one is skipped, and no
+                 bucket becomes unreachable. The person whose move
+                 was skipped sees the bucket where the board has it
+                 and a notice: "Your move of 'A' was not done: Sam
+                 moved 'B' into 'A' at the same moment."
 ```
 
 ```
@@ -5472,7 +5518,7 @@ above `seen` is refused, so one faulty browser cannot push every later
 tick towards the largest exact integer. The limit is a proposal (see the
 open questions of *Live co-editing*). **A file or a share link is never
 refused for its ticks.** It opens whatever its ticks are.
-A tick or counter above
+A tick above
 2^53 − 1 is refused, because it cannot be compared exactly. A shared link
 is a way in for injected script, and these checks are where it stops.
 
@@ -5510,13 +5556,26 @@ one with a new link. Names are typed by each person and are not checked.
 - **Who runs the relay,** and how a team can point the page at its own.
 - **Agents in a session.** Whether an agent driving `window.BT` in its own
   browser joins as a peer with its own presence.
+- **A skipped move in a file merge (owner to confirm).** A file keeps
+  one edge per bucket, so when a bucket's only known edge is skipped
+  there is no earlier place to return it to. This document puts it at the
+  top level of the primary root with a notice. The other choice keeps each
+  bucket's previous edge in the document, which makes every board larger
+  and lands on the share-link budget (§7.2).
+- **A re-key against a concurrent move.** With one stamp per edge, a
+  re-key of a sibling can replace someone's concurrent move of that
+  sibling. This document accepts that and names it in the notice. The
+  open point is whether a re-key should carry a lower rank than a move.
+- **Who is named in a skipped-move notice** when more than one other
+  person's move caused the skip: this document names the one whose move
+  stays and is earliest in the order.
 - **A delete against an offline restore (owner to confirm).** This
   document takes *a delete always wins* (above): every id in `deleted`
   is dropped wherever it sits, the merge is associative, and an offline
   restore loses with the *[ Download them ]* notice. The other choice
   keeps an offline restore. Its rule would be: in the edge merge, a
   `deleted` entry counts as one more edge `(parent = trash, rank)`; the
-  bucket is dropped when that edge wins LATER-EDGE against every real
+  bucket is dropped when that edge is later, by stamp, than every real
   edge, wherever the real edge sits, and kept when a real edge outranks
   it. That still stops an old copy from bringing an emptied bucket back,
   but three copies merged in two orders can give two boards. The
