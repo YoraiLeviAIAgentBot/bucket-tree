@@ -657,7 +657,26 @@ paste(pid, i):
   kind 'cut', node gone           → [] + toast
   kind 'cut', node in trash       → move                  first paste
   kind 'cut', node in main        → importJSON(export)    later pastes
+  kind 'cut', node in archive     → importJSON(export)    a copy + toast
+  kind 'cut', another board       → importJSON(export)    a copy + toast
 ```
+
+**Where a paste lands.** `Ctrl+V` pastes as the last child of the
+selected bucket, or at the end of the target canvas's scope when nothing
+is selected. That is also how a keyboard user nests a bucket: select it,
+`Ctrl+X`, select the new parent, `Ctrl+V`. A paste as the next sibling was
+rejected: then no key at all could put a bucket inside another.
+
+**The clipboard belongs to the window and outlives a board switch.** A
+cut pasted into a different board pastes a copy with new ids, and the
+toast says where the original is: *"Pasted a copy. The original is in
+Trash on 'Q3 Rules'."* A cut whose node someone has since archived also
+pastes a copy, with *"The bucket you cut was archived; pasted a copy."*
+Copy and cut also write the subtree as JSON to the system clipboard, so
+an agent or another application can read it. A paste whose system
+clipboard holds a valid node or array of nodes, and no clipboard of the
+window's own, goes through `importJSON`. No paste may read as data
+loss.
 
 | you did | node sits in | paste does |
 | ------- | ------------ | ---------- |
@@ -667,6 +686,8 @@ paste(pid, i):
 | copy from the board | main | duplicate |
 | copy from Trash | trash | duplicate, original stays in Trash |
 | cut, empty Trash, paste | gone | `[]` + toast |
+| cut, then someone archived it | archive | a copy, toast; the original stays in Archive |
+| cut on board A, paste on board B | another board | a copy, toast; the original stays in A's Trash |
 
 ```
  REJECTED — clipboard holds JSON only
@@ -1451,7 +1472,9 @@ three-position segmented control was rejected for costing three ribbon
 slots on every card at every density, in a ribbon that already holds
 five.
 
-The control appears only when the body actually overflows.
+The inline `more` / `less` shortcut appears only when the body actually
+overflows. The ribbon `Text:` control is always present when the ribbon
+is, so a short card can still be set to `Text: none`.
 `clampPass()` measures `scrollHeight > clientHeight + 1` after every
 render and after every edit blur; it does not guess from text length.
 The one-pixel tolerance absorbs sub-pixel line-height rounding. The
@@ -1503,7 +1526,7 @@ short enough not to overflow shows no control at all.
 textarea, discarding unsaved content without confirmation.** A modal is
 a transient surface whose content is either pasted or generated, so
 there is nothing to protect. This applies to every mode the modal
-serves: export, wipe, load state, and add from JSON. Focus inside an
+serves: the export text, and the paste route of *Open a file*. Focus inside an
 editable field does not stop Escape from reaching the modal.
 
 That makes Escape ambiguous, because the product has several things it
@@ -1616,6 +1639,11 @@ changed-count would under-report the work the undo entry reverses.
  │ Move to Trash  ⌦     │   │ Move 6 to Trash      │
  └──────────────────────┘   └──────────────────────┘
 ```
+
+**The card menu opens** on a right-click on a card or an outline row,
+and with the ContextMenu key or `Shift+F10` on the selection. Over a
+multi-selection it opens the multi-selection form. These are the
+platform conventions, and they add no element to the card header.
 
 Every verb carries its count, so an action cannot be taken without its
 scale under the cursor. `+ child` and `Unwrap` are single-target verbs
@@ -1999,9 +2027,15 @@ query object, so it cannot drift from what is applied.
 Archive and Trash have separate toggles because "find that old thing"
 and "find that deleted thing" are different intents. Matches from a
 non-primary root render with that root's glyph, so a result is never
-ambiguous about where it lives. The query also matches ids: a leading
-`#` is stripped and the remainder resolved, so a partial uuid matches by
-prefix or tail.
+ambiguous about where it lives.
+
+**What plain text matches.** The whole query, spaces included, is one
+literal substring, matched without regard to case by Unicode lower case,
+with no folding of accents. *Case sensitive* turns the case rule off.
+The query also matches ids: a query of three or more hex characters
+matches ids by prefix or tail as well as text, and a leading `#` makes it
+an id-only match, so a partial uuid finds its bucket. Regular expression
+mode uses the platform's regular expressions with the Unicode flag.
 
 **There are exactly three criterion kinds**, and tags are the third.
 Naming them closes the grammar, so a fourth cannot be added by accident
@@ -2626,8 +2660,8 @@ what was expected: a node, an array of nodes, or a board.
  │        [ Download first ]  [ Cancel ]  [ Move ]      │
  └──────────────────────────────────────────────────────┘
    The confirm button is an ORDINARY button, because the
-   action is ordinary now. The Demo button gets the same
-   dialog, for the same reason.
+   action is ordinary now. A checkpoint restore and a Replace
+   use this tier too: they move buckets to Trash (§9.6).
 
  TIER 3 · IRREVERSIBLE — the only two in the product
  ┌──────────────────────────────────────────────────────┐
@@ -2709,7 +2743,9 @@ expires, not on the move itself.
 Every mutation triggers a save, debounced 500ms trailing. Below about
 300ms a fast typist causes a serialisation per word; above about a
 second, a refresh after a quick edit loses it. The interval is a named
-constant in one place.
+constant in one place. **When the page is hidden or closed, a pending
+save is written at once**, without waiting for the debounce, so a reload
+inside the half second keeps the edit.
 
 Any view-state change (collapse, camera, selection, scope, density, the
 filter, the share toggles, a layout override) must trigger a save of the
@@ -3300,10 +3336,26 @@ anywhere on the page, and pasting JSON into the modal.
  DRAGGING A FILE OVER THE PAGE
  ╭──────────────────────────────────────────────╮
  │            📄  rules-export.json             │
- │        Add its buckets to this board         │
+ │                Drop to open                  │
  │     ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄       │
  │      hold  ⇧ Shift  to open as a new board   │
  ╰──────────────────────────────────────────────╯
+```
+
+The overlay names the file and nothing about its content, because a
+page cannot read a file during a drag. **After the drop, the content
+decides the route:**
+
+```
+ a board document for this board     → the merge dialog (§9.5)
+ a board document for another board  → "You already have this board"
+                                       (below), or a new board if it
+                                       is not in the index
+ a node, or an array of nodes        → the merge dialog; new buckets
+                                       land as the last children of
+                                       the selected bucket, or of the
+                                       primary root
+ Shift held at drop time             → any shape opens as a new board
 ```
 
 Shift swaps the overlay live, and a setting flips which is the default;
@@ -3335,6 +3387,12 @@ is refused and the modal keeps focus.
  │ 📋 Q3 Rules ▾ │ + Bucket │ + Child │ ↶ ↷ │ … │ 84 buckets │
  └────────────────────────────────────────────────────────────┘
 
+ + Bucket, N   a new sibling after the selection, or the last
+               child of the target canvas's scope when nothing is
+               selected; its title opens for editing, empty
+ + Child       the last child of the selection; disabled with
+               "Select a bucket first" when nothing is selected
+
  ┌──────────────────────────────────────┐
  │ 🔍 [                              ]  │
  ├──────────────────────────────────────┤
@@ -3343,12 +3401,20 @@ is refused and the modal keeps focus.
  │   Scratch               3    12 Aug  │
  ├──────────────────────────────────────┤
  │ + New board                          │
+ │   Load the demo                      │
  │ ⇱ Open a file…                       │
  └──────────────────────────────────────┘
 ```
 
 Sorted by last touched. The search filters **boards**, not buckets — a
 different scope, so a different box.
+
+**+ New board** creates an empty board titled *"Untitled board"*,
+switches to it, and opens its title in the board bar for editing. It
+shows the empty-board state (§9.2). **Load the demo** sits below it and
+creates a new board with the demo content; it never replaces a board,
+so it needs no dialog. The demo's content is the owner's call and is not
+fixed here.
 
 A board's title **is** its root node's title: renaming it in the
 switcher and editing the root are one field on two surfaces.
@@ -3376,7 +3442,10 @@ the board key, its view key, its checkpoints and its index entry, and it
 leaves any live session first; a stray key would cost quota that every
 other board shares. Duplicating mints a
 new root uuid and therefore a new identity, copying everything including
-Trash and Archive.
+Trash and Archive. **Bucket ids, stamps and `deleted` are kept**; only the
+root uuid is new. References keep working, because they are stored by id
+(§9.9). A file from the copy dropped on the original reports its buckets
+as already on this board, which is how a fork merges back.
 
 **A board's id is its root node's uuid, minted once and held.** Minting
 it lazily produces a different board on every cold boot, and with
@@ -3397,7 +3466,8 @@ rather than an edit, and says so.
 ```
 
 Opening as a separate board mints a new root uuid, so the two are
-genuinely different documents from then on. The option says so, because
+genuinely different documents from then on. As for a duplicate, bucket
+ids are kept. The option says so, because
 a user choosing it is forking.
 
 **Replace is written as edits, as a checkpoint restore is** (§9.6): every
@@ -3484,8 +3554,10 @@ demo alongside a board someone sent you answers a question nobody asked.
 never appears or disappears. There is no "no boards" state: a board is
 created and written at first run. A board that failed its last write
 shows a warning beside its name. A board held open by another window
-of this browser is marked as held, and switching to it focuses that
-window rather than opening it twice. A board in a live session shows the
+of this browser is marked *"open in another window"*. Opening it here,
+from the switcher or from its URL in a new tab, opens this tab as a
+**follower** of that board (§10) with the green *connected* dot. A page
+cannot reliably bring another tab to the front, so it does not try. A board in a live session shows the
 people in it beside its name; other browsers never mark it as held,
 because each peer edits its own copy.
 
@@ -3721,7 +3793,7 @@ A disabled control with no reason is a bug report waiting to be filed.
  PERSISTENT BARS
    ⚠ Autosave failed — browser storage is full…
    ⚠ This board's saved data could not be read…
-   ● disconnected — the main window closed
+   ● The window that owns this board is not answering
  DISMISSIBLE BANNERS
    Shared view: filtered to 6 of 84 · 12 collapsed · view set
      to Compact                          [ Show everything ]
@@ -3775,18 +3847,24 @@ a small fixed set that work from anywhere.
  GLOBAL
    Tab / Shift+Tab   next / previous panel
    /                 focus the filter
-   A / Shift+A       select filter matches / add to selection
+   A / Shift+A       select filter matches / add them to the selection
    Ctrl+Z / Ctrl+Shift+Z   undo / redo
    ?                 the keyboard overlay
 
  BOARD
-   ↑ ↓               previous / next sibling
-   ← →               collapse or jump to parent / expand or first child
+   ↑ ↓               previous / next bucket in reading order, which
+                     skips what is collapsed (§9.2)
+   ← →               collapse, or go to the parent / expand, or go
+                     to the first child
    Home / End        first / last sibling
    Shift+↑ ↓         extend the selection
    Enter             edit the title      Shift+Enter  edit the body
    Ctrl+Enter        new sibling, editing it
+   N                 new bucket, as + Bucket (below)
+   Ctrl+X Ctrl+C Ctrl+V   cut / copy / paste (§8.5)
    Ctrl+D            duplicate
+   C                 the palette picker on the selection
+   T                 the tag picker on the selection
    Delete            move to Trash       Shift+Delete unwrap
    Ctrl+Shift+A      archive
    Space             collapse or expand the selection's children,
@@ -3828,11 +3906,15 @@ platforms and is what the rebind interface should suggest first.
 
 An action is therefore defined in the binding map so it can be listed,
 searched, documented and bound, and a default is a separate thing that
-most layout actions ship without. An unassigned binding cannot conflict
+most layout actions ship without. **Every verb in this document is an
+action in the map**, with a default key or marked unassigned; none is
+left out. Unassigned besides the layout actions: restore, sort, *Set all
+cards to*, *Snapshot now*, Empty Trash, *Scope here*, *Whole board*,
+Flow and the `Text:` cycle. Each of them works by mouse. An unassigned binding cannot conflict
 with anything, and every layout action is reachable by mouse.
 
 `Ctrl+A` stays unbound so text selection keeps working. `Ctrl+E` is
-avoided because Chrome takes it. `Ctrl+C` and `Ctrl+V` are intercepted
+avoided because Chrome takes it. `Ctrl+X`, `Ctrl+C` and `Ctrl+V` are intercepted
 only when the board is the active panel and no text range is selected, so copying
 text out of a card still works.
 
@@ -3874,7 +3956,8 @@ bucket, which is how a keyboard-only user gets a first selection at all.
 │                                                       │
 │ AVAILABLE, NOT ASSIGNED                               │
 │   split · zoom pane · hide panel · layout undo ·       │
-│   named layouts 1–9                                    │
+│   named layouts 1–9 · restore · sort · Snapshot now ·  │
+│   Empty Trash · Scope here · Flow · Text: cycle        │
 │   ⓘ All of these work by mouse. [ Assign keys… ]      │
 └───────────────────────────────────────────────────────┘
 ```
@@ -3891,11 +3974,16 @@ keyboard support.
 │ [ 🔍 filter actions…            ]   [ Reset all ]      │
 ├────────────────────────────────────────────────────────┤
 │ ▾ BOARD                                                │
-│   select all filter matches        A             ⟲ ✎  │
+│   new bucket                       N             ⟲ ✎  │
 │   duplicate                        Ctrl+D        ⟲ ✎  │
 │   move to Trash                    Delete        ⟲ ✎  │
 │   unwrap                           Shift+Delete  ⟲ ✎  │
 │   archive                          Ctrl+Shift+A  ⟲ ✎  │
+│   restore · sort · Set all cards to · Snapshot now ·   │
+│   Empty Trash · Scope here · Whole board · Flow ·      │
+│   Text: cycle                      — unassigned  ⟲ ✎  │
+│ ▾ GLOBAL                                               │
+│   select all filter matches        A             ⟲ ✎  │
 │ ▾ PANELS & LAYOUT                                      │
 │   next / previous panel            Tab / ⇧Tab    ⟲ ✎  │
 │   split vertical                   — unassigned  ⟲ ✎  │
@@ -4287,9 +4375,15 @@ A follower's action is broadcast as an intent, applied by the writer,
 and broadcast back as state. **The undo stack lives with the writer.** A
 follower's `Ctrl+Z` is sent as an intent too, and applies the writer's
 stack. When the writer changes, the stack is cleared, as at a board
-switch, because the new writer never saw the old entries. When the writer's window closes the lock
-releases and another window acquires it, announcing that it now owns the
-board. **Ownership is never taken silently**, because a window that
+switch, because the new writer never saw the old entries.
+
+**When the writer's window closes, the handoff is automatic.** The lock
+releases, the next waiting window gets it at once, and that window says
+*"This window now owns the board."* The grey state below appears only
+when the lock is still held but the writer has sent no heartbeat for
+10 s, which means a frozen tab. Then *Take ownership* asks: *"The other
+window may have changes from the last 10 seconds that are not saved.
+Take over?"*, and takes the lock from it. **Ownership is never taken silently**, because a window that
 silently becomes the writer silently becomes responsible for your data.
 
 The lock is for **atomicity, not exclusivity**. Two windows on one
@@ -4319,7 +4413,7 @@ toggle — sometimes two windows should look at different things.
  └───────────────────────────────────────────────────┘
    ● green  connected to a writer
    ● amber  this window IS the writer
-   ● grey   disconnected — the main window closed
+   ● grey   the writer is not answering (no heartbeat for 10 s)
             [ Take ownership ]  [ Dock back ]
             content stays visible and dimmed rather than blanking
 ```
