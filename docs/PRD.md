@@ -446,7 +446,7 @@ A node carries `id`, `title`, `body`, `children`, `tags`, an optional
     "text":        "full",       // none | clamped | full
     "color":       "reject",     // a PALETTE KEY, never a hex
     "tintSubtree": true,
-    "trashedFrom": { "parentId": "…-a1", "index": 3,
+    "removedFrom": { "parentId": "…-a1", "index": 3,
                      "at": 1755400000000,
                      "promotedChildren": ["…-c3","…-d4"] }
   },
@@ -574,7 +574,7 @@ They are both roots and they are not interchangeable.
  │                  │ arrived           │                      │
  │ reference chip   │ [🗑 Old rationale]│ [📦 Q2 rules]        │
  │ filter           │ own toggle, off   │ own toggle, off      │
- │ restore          │ trashedFrom       │ same mechanism       │
+ │ restore          │ removedFrom       │ same mechanism       │
  └──────────────────┴───────────────────┴──────────────────────┘
 ```
 
@@ -620,8 +620,10 @@ the rename is the point: it was never a delete.
                            └─ Rule B           └─ Testing ← EMPTY
 ```
 
-`render.trashedFrom` records `{parentId, index, at}` so restore returns
-a bucket to where it came from, by one named rule:
+`render.removedFrom` records `{parentId, index, at}`. **Moving a bucket
+to Trash or to Archive writes it**, and `at` is when; the Trash and
+Archive panels show that time in their extra column. It lets restore
+return a bucket to where it came from, by one named rule:
 
 ```
  RESTORE-PLACE
@@ -703,7 +705,7 @@ edit, and a field absent from the list is a **validation error**, not a
 silent deletion.
 
 Every field this document defines — `text`, `color`, `tintSubtree`,
-`trashedFrom`, `tags`, `meta` — survives an export and re-import, and
+`removedFrom`, `tags`, `meta` — survives an export and re-import, and
 validation never reports success on a document that lost a field.
 
 **`update()`'s render patch is a merge, not a replacement.**
@@ -914,7 +916,7 @@ root carries the field and can never be given a value in it.
         "color":       { "type":"string",
                          "$comment":"a palette key; Custom… adds an unlabelled custom-<n> entry" },
         "tintSubtree": { "type":"boolean" },
-        "trashedFrom": {
+        "removedFrom": {
           "type":"object",
           "required":["parentId","index","at"],
           "additionalProperties": false,
@@ -969,7 +971,8 @@ root carries the field and can never be given a value in it.
             "key":   { "type":"string","minLength":1 },
             "label": { "type":"string" },
             "hex":   { "type":"string","pattern":"^#[0-9a-fA-F]{6}$" },
-            "glyph": { "type":"string","maxLength":8 },
+            "glyph": { "type":"string","maxLength":16,
+                       "$comment":"0 to 2 grapheme clusters; the editor counts graphemes, maxLength is a byte-safety cap in UTF-16 units" },
             "stamp":   { "$ref":"#/$defs/stamp" },  // label, hex, glyph
             "removed": { "type":"boolean" }
           }}}
@@ -983,7 +986,8 @@ root carries the field and can never be given a value in it.
         "id":     { "$ref":"#/$defs/uuid" },
         "label":  { "type":"string" },
         "parent": { "oneOf":[{"$ref":"#/$defs/uuid"},{"type":"null"}] },
-        "stamp":   { "$ref":"#/$defs/stamp" },     // label and parent
+        "color":  { "type":"string","pattern":"^#[0-9a-fA-F]{6}$" },
+        "stamp":   { "$ref":"#/$defs/stamp" },     // label, parent, color
         "removed": { "type":"boolean" }
       }
     },
@@ -1259,7 +1263,9 @@ alignment breaks and the cause looks like a styling accident.
 The chip opens a popover over the card. It offers the **active palette
 only** — a palette is a working set of five to ten meanings, not a
 library — so the picker never grows a scrollbar and never needs a
-search. Other palettes are switched in the editor, not browsed here.
+search. The grid shows named entries only, at most twelve; the palette
+editor refuses a thirteenth with *"A palette holds 12 meanings at
+most."* Keys 1–9 apply the first nine named entries in palette order. Other palettes are switched in the editor, not browsed here.
 
 ```
  ┌─────────────────────────────────┐
@@ -1271,7 +1277,8 @@ search. Other palettes are switched in the editor, not browsed here.
  │  🎨 Custom…                     │  a one-off colour, this card
  │  ✎ Edit palettes…               │  opens the editor
  └─────────────────────────────────┘
-   1–9 apply entry N · 0 clears · the current entry is ticked
+   1–9 apply named entry N · 0 clears · the current entry is ticked
+   custom entries sit in one row, "Custom ▸", the 8 used last
 ```
 
 Labels are shown rather than hovered because the whole point of a
@@ -1280,8 +1287,15 @@ unlabelled squares asks the user to remember which. The three trailing
 rows are ordered by how often they are wanted, and `Edit palettes…` is
 last because it leaves the task.
 
-`Custom…` adds an **unlabelled entry** to the board's palette (key `custom-<n>`, label empty, the chosen hex) and sets that key on the bucket. A card's `color` is therefore always a palette key, as §8.1 requires, and a reader never has to guess whether a string is a key or a colour. Choosing a hex
-that already has a custom entry reuses that key. It is offered because
+`Custom…` adds an **unlabelled entry** to the board's active palette and sets its key on the bucket. The key is `custom-` and the chosen hex in lower case without `#`, for example `custom-c0392b`; the label is empty. A card's `color` is therefore always a palette key, as §8.1 requires, and a reader never has to guess whether a string is a key or a colour. Choosing a hex
+that already has a custom entry reuses that key, with no lookup. The same
+hex chosen in any browser gives the same key, so two people adding custom
+colours at the same moment can never put two colours under one key. The
+rejected alternative numbered the keys (`custom-1`, `custom-2`): two
+browsers each made `custom-1` with a different hex, the merge kept one,
+and the other person's cards changed colour with no notice. Switching
+the active palette copies the board's custom entries into the newly
+active palette, so a custom colour never turns neutral on a switch. It is offered because
 making users name a palette entry per exception is how a six-entry
 palette becomes forty; an unlabelled entry costs them nothing. A custom
 colour is visibly outside the named palette: it carries no label, the legend groups all
@@ -1811,7 +1825,7 @@ and one column.
 
 Archive is the same panel with `[ Empty Trash ]` absent, because
 **Archive has no bulk destruction**: it is where things go to be kept.
-Its extra column is when it was archived.
+Its extra column is when it was archived (`removedFrom.at`).
 
 Both accept drops from a canvas or an outline, which is the bulk route
 in. Dragging out of either panel onto a place is a plain move to that
@@ -2046,14 +2060,21 @@ ticking a descendant. Making it part of a click cycle is a common
 mistake and genuinely confusing, because a user cannot predict what a
 third click will produce.
 
-A tag chip may carry a small colour so a long list stays scannable. The
+A tag may carry a small colour (`color`, one hex, stamped with the tag)
+so a long list of chips stays scannable. The
 card's colour still comes from the palette and remains single-valued,
 and the picker says so, or people will reasonably expect tagging to
 recolour cards.
 
 Deleting a tag in use states the count and offers remove-from-those or
-remap; the count walks every root, so it includes archived and trashed
-buckets. Deleting a tag with children offers to promote them to the
+remap. **The count walks every root of every board in this browser**, so
+it includes archived and trashed buckets and the other boards that use
+the library's tag, and the dialog names them: *"used by 7 buckets on 3
+boards"*. Remove and Remap are recorded in the library. The current board
+applies them at once as stamped edits, in one undo entry; every other
+board applies them as stamped edits the next time it is opened. One
+owner means one blast radius: a count over one board would orphan the
+tag on the others with no warning. Deleting a tag with children offers to promote them to the
 deleted tag's parent or delete the subtree, defaulting to promote. A
 bucket referencing an unknown tag renders a pale chip showing the raw id
 with create, remap and drop.
@@ -2406,7 +2427,7 @@ longer true.
  ONE ENTRY                        DELETING ONE IN USE
  ┌──────────────────────────┐     ┌──────────────────────────────┐
  │ ⬛ [#c0392b]  swatch      │     │ "Rejected" is used by 4      │
- │ 🚫 [ pick… ]  1–2 chars,  │     │  buckets.                    │
+ │ 🚫 [ pick… ]  1–2 glyphs, │     │  buckets.                    │
  │               empty ok    │     │  ○ Remove the colour from    │
  │ [ Rejected           ]    │     │    those 4                   │
  │ key: reject   STABLE, not │     │  ◉ Remap them to…            │
@@ -2423,9 +2444,10 @@ becomes possible. Raw per-bucket hex gives none of that and becomes
 forty unrelated colours within a week. Keys are stable ids and labels
 are free text, so renaming *Rejected* to *Declined* touches one row.
 
-The usage count walks every root, which is why the delete dialog can say
-that one of the four is in Trash — a count that ignored Trash would
-under-report and orphan references on restore.
+The usage count walks every root of every board in this browser, as the
+tag count does (§9.3, *Tags*), which is why the delete dialog can say
+that one of the four is in Trash, and on which boards — a count that
+ignored Trash would under-report and orphan references on restore.
 
 **States.** One palette always exists and the last cannot be deleted. An
 empty palette reads *"No entries yet."* An unused entry deletes without
@@ -2574,7 +2596,7 @@ arrives afterwards as a toast — *"Restored Testing. 2 buckets were
 unwrapped out of it. [ Bring them back ]"* — with a hint on the drag
 ghost so the toast is never a surprise. A modal at the end of a gesture
 is jarring and confirms nothing, since the drop already happened.
-`trashedFrom` is therefore cleared when the offer is resolved or
+`removedFrom` is therefore cleared when the offer is resolved or
 expires, not on the move itself.
 
 ### 9.6 · Persistence
@@ -2631,20 +2653,33 @@ is not "held": each peer holds its own copy under its own lock (§10,
 index either; the switcher asks the tab that holds the lock.
 
 **The workspace key holds what is not a board**: the tag library, the
-palette library and which palette is active, the layout tree and any
-named layouts, the key bindings, and the name you show in a live session
+palette library, the palette a new board starts with (`defaultPalette`),
+the layout tree and any named layouts, the key bindings, and the name you show in a live session
 (`presenceName`). It has a key of its own because otherwise each of
 those would be forced into one board, and the other boards would inherit
 or lose them.
 
 ```
- buckettree.workspace  { tags, palettes, activePalette,
+ buckettree.workspace  { tags, palettes, defaultPalette,
                          layout, namedLayouts, bindings,
                          currentBoard, presenceName }
 ```
 
 It is written on the same debounce as a board and read once at boot,
-before any board. A board arriving from a file may carry embedded copies
+before any board. **The workspace key and the index each have their own
+lock**, separate from every board's lock, and each write is
+read-merge-write: read the stored value, merge it entry by entry, then
+write. Workspace entries merge by their stamps; index entries keep, per
+board, the entry with the later `updated`. Two tabs on two boards that
+rename one tag within the same half second therefore both keep their
+edit. The rejected alternative wrote the whole key from memory, and the
+last tab to write silently undid the other's rename.
+
+**Which palette is active belongs to the board** (`activePalette`, §8.9),
+because classification is a property of the document. Switching the
+palette in the editor writes the board's `activePalette` only, as a stamped
+edit. `defaultPalette` in the workspace only chooses the palette a new
+board starts with. A board arriving from a file may carry embedded copies
 of tags and palettes; those merge into the workspace library entry by
 entry, by each entry's stamp (§10), rather than replacing it, since one
 document must not redefine everything else you own.
@@ -2653,11 +2688,20 @@ document must not redefine everything else you own.
 truth for every tag and palette entry. A bucket stores tag **ids** and a
 palette **key**, never a name, so a rename made anywhere is a library
 edit, and every board that uses the id shows the new name at once. The
-board document's `tags` and `palettes` are a **travelling copy** of the
-definitions it uses, rewritten from the library on every save, so a file
-or a link opened in a browser without your library still shows them. On
-open, a definition the library lacks is added to it, and one it already
-has is merged by its stamp, so the newer rename wins on either side. The
+board document's `tags` and `palettes` are a **travelling copy** of
+every definition the board has ever used, removed ones included (as
+`removed: true` under their stamp), rewritten from the library on every
+save. So a file or a link opened in a browser without your library still
+shows them, and a tag removed here cannot come back from an older copy
+of the board: the removal travels with it. On open, a definition the
+library lacks is added to it, with a toast that names the count (*"Added
+4 tags from this board to your tags."*), and one it already has is
+merged by its stamp, so the newer rename wins on either side. There is
+no board-only tag: a second tag store would break the one-owner rule.
+**A DEF operation from a live session is a library edit** in each
+receiving browser, so a peer's rename of a tag shows on your other boards
+that use it. That is the one-owner rule applied live: a tag is one thing
+in your browser. The
 rejected alternative, boards owning their own tags, would make renaming
 *urgent* on one board leave it unchanged on every other.
 
@@ -2797,7 +2841,7 @@ styling.
 **A restore is written as edits, not as a copy.** Every field and edge
 that differs from the checkpoint gets the checkpoint's value back as a new
 stamped edit. Buckets made since the checkpoint move to Trash as ordinary
-moves, with `trashedFrom` set, so restoring one from Trash puts it back
+moves, with `removedFrom` set, so restoring one from Trash puts it back
 where it was. A bucket that was in Trash in the checkpoint goes back to
 Trash. Written this way, a restore in a live session reaches every peer
 and they all reach the same board; a copy written over the stored board
@@ -3510,6 +3554,7 @@ A disabled control with no reason is a bug report waiting to be filed.
    Colour → <entry label>                   [ Undo ]
    Sorted <short> by <key>                  [ Undo ]
    Inserted N buckets — M ids regenerated (collision)
+   Added N tags from this board to your tags
    State replaced — N buckets
    Closed "<panel>"                         [ Undo ]
    Copied <full uuid>   ·   Cut / Copied <short>
@@ -3525,8 +3570,6 @@ A disabled control with no reason is a bug report waiting to be filed.
      to Compact                          [ Show everything ]
    2 buckets reference a colour 'reject' that this palette
      doesn't have      [ Create it ] [ Remap ] [ Clear ]
-   This board uses 4 tags you don't have
-                       [ Add to my tags ] [ Keep board-only ]
 ```
 
 The status bar reports bucket count, maximum depth and the selected
