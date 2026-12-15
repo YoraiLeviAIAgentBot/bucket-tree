@@ -2825,21 +2825,35 @@ memory. It is **per board**, and it does not survive a refresh.
 
 **What enters the stack** is decided by one test: *did this change what
 a save would write to `board.<uuid>`?* If yes it is undoable; if no it
-is not. That test is stated rather than a list, because a list goes
-stale the moment a verb is added.
+is not. The test decides, and the table applies it to every verb this
+document defines; a new verb is added to the table by the same test.
+Tag and palette edits made on this board pass the test, because the
+board's travelling copy changes (§9.6, *One owner*). Undoing one writes
+the library back with a new stamp, so it reaches every board that uses
+that definition, as the edit did.
 
 ```
- ENTERS THE STACK                    DOES NOT
- create · update on blur             selection, and its order
- remove · unwrap · archive           scope, camera, zoom, pan
- trash · restore                     which panel has the keyboard
- move · reorder · sort               opening a menu or a popover
- duplicate · cut · paste             a filter query, and its results
- colour · tag                        panel splits, tabs, rails, zoom
- set-all-cards-to                    switching boards
- import · merge                      a failed save, and its retry
- clear                               a checkpoint being taken
-                                     emptying Trash — see below
+ ENTERS THE STACK                     DOES NOT
+ create · paste · duplicate · import  selection, and its order
+ a title or body edit, one entry      scope, camera, zoom, pan
+   per sitting (below)                collapse (§8.7)
+ remove · cut · unwrap · archive      the density lens
+ restore · [ Bring them back ]        which panel is active
+ move · reorder · sort                opening a menu or a popover
+ colour · tag · tint subtree          a filter query, and its results
+ text state: Text:, more / less,      panel splits, tabs, rails, zoom
+   Set all cards to                   switching boards
+ Flow (setLayout)                     a failed save, and its retry
+ board rename                         a checkpoint being taken
+ palette edits: recolour, relabel,    the merges a live session runs
+   add, delete, promote a custom        on joining and on reconnecting
+   entry, switch the active palette   emptying Trash — see below
+ tag definitions: create, rename,     deleting a board
+   reparent, delete, remap
+ a merge of a file or link you chose
+ Replace · checkpoint restore
+ clear · setState
+ the merge notice's [ Restore ]
 ```
 
 Two of those need their reason on the record. **Collapse, camera,
@@ -2864,17 +2878,30 @@ is worse than no entry. Both irreversible actions behave this way, and
 it is what makes their dialogs honest when they say undo does not reach
 them: it is a statement about the stack, not just about the verb.
 
+**Text enters the document as you type.** Each change to a title or a
+body is written to the model at once and saved on the normal debounce;
+only the undo entry waits. A tab that crashes mid-paragraph keeps
+everything up to the last save. The rejected alternative updated the
+model on blur, and a crash before blur lost the whole paragraph.
+
 Typing does not push an entry per keystroke. One entry is pushed on
 blur, holding the field's value as it was when editing began, so a
-paragraph rewritten in one sitting reverts in one press.
+paragraph rewritten in one sitting reverts in one press. Inside the open
+field, `Ctrl+Z` and `Ctrl+Shift+Z` undo and redo this sitting's typing
+only (§9.11).
 
 **Undo never rewinds; it writes.** An entry records the values and edges
 its gesture replaced. Undo writes them back as **new edits with fresh
 stamps**, and redo does the same with the values the gesture wrote. A
 move back is a new edge with a counter higher than any seen. Undoing a
 create, a paste, a duplicate or an import moves what it made to Trash,
-because every removal is a move (§8.4); redo moves it back. This is one
-rule, alone or in a live session. The rejected alternative was an undo
+because every removal is a move (§8.4); redo moves it back. **A bucket
+that now holds someone else's work is skipped**: one that another
+replica has written a field of, or created or moved a bucket into. It
+stays, the toast names it, and the rest of the entry applies. Without
+that rule, Sam's undo of creating *Ideas* would take the five buckets
+Dana had since put under it to Trash. This is one rule, alone or in a
+live session. The rejected alternative was an undo
 that puts back a saved copy of the board. Alone it looks the same, but
 the copy carries old stamps: the next merge would treat the undone state
 as older than an edit it replaced, and in a live session it would undo
@@ -2885,9 +2912,12 @@ means a file or a link you chose to merge. The merges a live session runs
 when you join and when you reconnect are not gestures, and they never push
 an entry. **Starting or joining a live session clears the stack**, for the
 reason a board switch does (below): the joining merge can change the board
-under every entry. In a session, an undo also reverts a field only if it
-still holds what you wrote, so your undo never removes someone else's
-work. The full rules are in §10, *Undo with several people*.
+under every entry. **An undo reverts a field only if it still holds
+what you wrote**, which means its stamp is still the one your gesture
+made. That holds alone as well as in a session, because a merged file
+can change a field under an entry just as a peer can. So your undo never
+removes someone else's work. The full rules are in §10, *Undo with
+several people*.
 
 **A board switch clears the stack.** The alternative — keeping a stack
 per board and restoring it on return — was rejected on a specific
@@ -3475,8 +3505,9 @@ because each peer edits its own copy.
     density is Comfortable, the identity value, with no dot.
 
  ③ FIRST EDIT
-    typing does not re-render and does not push undo until blur.
-    Blur pushes one undo entry; autosave fires 500ms later.
+    typing updates the document at once without re-rendering
+    the card; autosave fires 500ms after the last keystroke.
+    Blur pushes one undo entry.
     Nothing is announced.
 
  ④ REFRESH
@@ -3710,6 +3741,19 @@ A text field always wins and owns everything except three keys —
 `Escape` to commit and leave, `Tab` to move from title to body, and
 `Ctrl+Enter`. Everything else inside a text field belongs to the text
 field, absolutely.
+
+**A title is one line.** `Enter` in a title moves to the body, as `Tab`
+does; in a body it inserts a newline. A newline pasted or imported into
+a title becomes a space, because the outline and `outline()` need one
+line per bucket. A title has no length limit: a card wraps a long title,
+and an outline row cuts it with an ellipsis. A title may be empty; the
+card shows a grey *Untitled* placeholder, which is never stored.
+
+**`Ctrl+Z` inside a bucket's text field is the product's text undo, not
+the platform's.** It undoes and redoes this sitting's typing, by the rule
+of text undo (§10, *Undo with several people*): your own characters
+only. The platform's native field undo would also remove characters that
+other people typed into the field during a live session.
 
 **That rule is about a bucket's own title and body.** A field inside a
 modal is not one: it belongs to the modal, which is a higher layer, so
@@ -4240,7 +4284,10 @@ browser's only peer (*Live co-editing*, below).
 ```
 
 A follower's action is broadcast as an intent, applied by the writer,
-and broadcast back as state. When the writer's window closes the lock
+and broadcast back as state. **The undo stack lives with the writer.** A
+follower's `Ctrl+Z` is sent as an intent too, and applies the writer's
+stack. When the writer changes, the stack is cleared, as at a board
+switch, because the new writer never saw the old entries. When the writer's window closes the lock
 releases and another window acquires it, announcing that it now owns the
 board. **Ownership is never taken silently**, because a window that
 silently becomes the writer silently becomes responsible for your data.
@@ -4700,8 +4747,9 @@ silence.
 #### Undo with several people
 
 Undo in §9.6 already writes new stamped edits rather than rewinding, so
-it needs no second mechanism here. With several people it adds one
-promise: undo must never remove someone else's work. The rules:
+it needs no second mechanism here. With several people it keeps one
+promise: undo must never remove someone else's work. The rules hold
+alone too, where a merged file plays the part of another person:
 
 ```
  OWN STACK     each person's stack holds only that person's own
@@ -4713,28 +4761,34 @@ promise: undo must never remove someone else's work. The rules:
  CLEARED       starting or joining a session clears the stack, and
                the merges on joining and on reconnecting never push
                an entry (§9.6).
- STILL YOURS?  a field is reverted only if it still holds the value
-               this person wrote. Otherwise it is SKIPPED, and the
-               person is told who changed it.
+ STILL YOURS?  a field is reverted only if its stamp is still the
+               one this person's gesture wrote. Otherwise it is
+               SKIPPED, and the person is told who changed it.
+ CREATES       undoing a create skips a bucket that now holds
+               someone else's work (§9.6), and names it.
  MOVES         a move is undone by a new move back, with a counter
                higher than any seen, and only if the bucket's edge is
                still the one this person wrote. Otherwise skipped.
- REDO          the same rules: it applies only where the value still
-               equals what the undo wrote.
+ REDO          the same rules: it applies only where the stamp is
+               still the one the undo wrote.
  VIEW FIRST    undo first moves your view to what it reverts (§9.6),
                then applies it.
 ```
 
 ```
  ┌──────────────────────────────────────────────────────────┐
- │ Undid colour on Review. Title not undone: Dana changed   │
- │ it after you.                               [ show it ]  │
+ │ Undid colour on Review. Title not undone: Dana has       │
+ │ changed it since.                           [ show it ]  │
  └──────────────────────────────────────────────────────────┘
 ```
 
-**The test is the value, not the time.** "Is this still what I wrote"
-can be answered from the current board alone. "Did anybody touch it since"
-would need a history that the design keeps out on purpose. An entry that
+**The test is the stamp, not the value and not the time.** "Is this
+still what I wrote" is answered from the current board alone: the field's
+stamp is still the one my gesture made. Comparing values was rejected: if
+Dana sets the same colour after Sam, or changes it and changes it back,
+the value matches, and Sam's undo would overwrite her deliberate edit.
+"Did anybody touch it since" would need a history that the design keeps
+out on purpose. An entry that
 touches several fields reverts the ones that are still yours and names the
 ones it skipped, so a partial undo is never presented as a whole one.
 
@@ -4750,9 +4804,10 @@ Other people's characters in between are untouched. A revive of a
 tombstone was rejected: if two people deleted the same word, one person's
 undo must not cancel the other person's delete. **After this browser leaves
 the session**, the characters are compacted (above) and the entry can no
-longer name them. Text undo then falls back to the value test: the entry
-reverts the whole field only if it still holds the value you left, and is
-otherwise skipped and named, like any other field.
+longer name them. Text undo then falls back to the stamp test: the entry
+reverts the whole field only if the field's stamp is still the one your
+last character operation made, and is otherwise skipped and named, like
+any other field.
 
 **Emptying Trash by any peer empties the matching part of every stack.**
 It is sent as one DELETE operation (*What is sent*, above), which removes
@@ -4794,6 +4849,14 @@ overruled while they watch:
                  in the bucket in Trash. Sam's open field stays open
                  and a bar says "Dana moved this to Trash. Your edits
                  are kept there. [ Restore it ]".
+
+ NEW WORK UNDER  Sam adds Rule C under Testing while Dana moves
+ A TRASHED       Testing to Trash, or unwraps it. Rule C goes with
+ BUCKET          Testing. Sam's field is closed, so a toast tells
+                 him: "Dana moved Testing to Trash; Rule C went with
+                 it.  [ Restore Testing ]". Restoring a bucket, and
+                 [ Bring them back ], include every child it holds
+                 now, also those added after it was trashed.
 
  A CYCLE         Dana moves A into B while Sam moves B into A. Each
                  move was legal where it was made. The render-time
