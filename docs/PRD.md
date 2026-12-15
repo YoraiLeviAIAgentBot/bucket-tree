@@ -1066,8 +1066,10 @@ root carries the field and can never be given a value in it.
             "hex":   { "type":"string","pattern":"^#[0-9a-fA-F]{6}$" },
             "glyph": { "type":"string","maxLength":16,
                        "$comment":"0 to 2 grapheme clusters; the editor counts graphemes, maxLength is a byte-safety cap in UTF-16 units" },
-            "stamp":   { "$ref":"#/$defs/stamp" },  // label, hex, glyph
-            "removed": { "type":"boolean" }
+            "stamp":   { "$ref":"#/$defs/stamp" },  // label, hex, glyph, removed, remappedTo
+            "removed": { "type":"boolean" },
+            "remappedTo": { "type":"string","minLength":1,
+                            "$comment":"set with removed: the key its buckets were remapped to" }
           }}}
       }
     },
@@ -1080,8 +1082,10 @@ root carries the field and can never be given a value in it.
         "label":  { "type":"string" },
         "parent": { "oneOf":[{"$ref":"#/$defs/uuid"},{"type":"null"}] },
         "color":  { "type":"string","pattern":"^#[0-9a-fA-F]{6}$" },
-        "stamp":   { "$ref":"#/$defs/stamp" },     // label, parent, color
-        "removed": { "type":"boolean" }
+        "stamp":   { "$ref":"#/$defs/stamp" },     // label, parent, color, removed, remappedTo
+        "removed": { "type":"boolean" },
+        "remappedTo": { "$ref":"#/$defs/uuid",
+                        "$comment":"set with removed: the tag its buckets were remapped to" }
       }
     },
     "ui": {
@@ -1090,10 +1094,9 @@ root carries the field and can never be given a value in it.
         "panels": {
           "type":"object",
           "additionalProperties": {
-            "type":"object", "required":["kind"],
+            "type":"object",
+            "$comment":"keyed by panel instance id; the kind is in the workspace roster",
             "properties": {
-              "kind":      { "enum":["canvas","outline","references",
-                                     "trash","archive","checkpoints"] },
               "collapsed": { "type":"array",
                              "items":{"$ref":"#/$defs/uuid"} },
               "camera":    { "type":"object", "properties": {
@@ -1219,10 +1222,19 @@ does not declare is a validation error rather than a silent loss.
   "workspace": {                         // buckettree.workspace
     "type":"object",
     "required":["version","tags","palettes","defaultPalette",
-                "layout","namedLayouts","bindings"],
+                "layout","panels","namedLayouts","bindings","meta"],
     "additionalProperties": false,
     "properties": {
       "version":        { "const": 1 },
+      "panels":         { "type":"object",   // the roster: instance id → kind
+                          "additionalProperties": { "$ref":"#/$defs/panelKind" } },
+      "meta":           { "type":"object", "additionalProperties": false,
+                          "required":["defaultPalette","layout"],
+                          "properties": {
+                            "defaultPalette": { "$ref":"#/$defs/stamp" },
+                            "layout":         { "$ref":"#/$defs/stamp" },  // layout and panels
+                            "currentBoard":   { "$ref":"#/$defs/stamp" },
+                            "presenceName":   { "$ref":"#/$defs/stamp" } } },
       "tags":           { "type":"array","items":{"$ref":"#/$defs/tag"} },
       "palettes":       { "type":"array","items":{"$ref":"#/$defs/palette"} },
       "defaultPalette": { "$ref":"#/$defs/uuid" },
@@ -1231,6 +1243,8 @@ does not declare is a validation error rather than a silent loss.
       "bindings":       { "type":"array","items":{"$ref":"#/$defs/binding"} },
       "currentBoard":   { "$ref":"#/$defs/uuid" },
       "presenceName":   { "type":"string" } } },
+  "panelKind": { "enum":["canvas","outline","references",
+                          "trash","archive","checkpoints"] },
   "namedLayout": {
     "type":"object", "required":["id","name","layout","stamp"],
     "additionalProperties": false,
@@ -2279,9 +2293,15 @@ Deleting a tag in use states the count and offers remove-from-those or
 remap. **The count walks every root of every board in this browser**, so
 it includes archived and trashed buckets and the other boards that use
 the library's tag, and the dialog names them: *"used by 7 buckets on 3
-boards"*. Remove and Remap are recorded in the library. The current board
+boards"*. Remove and Remap are recorded in the library, on the
+definition itself: `removed: true` under a new stamp, and for a remap
+`remappedTo`, the tag that replaces it, under the same stamp. A DEF
+operation carries both. The current board
 applies them at once as stamped edits, in one undo entry; every other
-board applies them as stamped edits the next time it is opened. One
+board applies them as stamped edits the next time it is opened: it
+reads `remappedTo` and rewrites each reference to the removed tag to
+that tag, or removes the reference when there is none. A palette entry
+deleted with *Remap* records `remappedTo` (a key) the same way. One
 owner means one blast radius: a count over one board would orphan the
 tag on the others with no warning. Deleting a tag with children offers to promote them to the
 deleted tag's parent or delete the subtree, defaulting to promote. A
@@ -2392,7 +2412,15 @@ leaf holds one or more panels as tabs.
  SPLIT = { dir:'v'|'h', ratio:0..1, children:[node,node] }
  LEAF  = { panels:['pnl-04'], active:0, detached:false }
          panels holds panel INSTANCE ids, not kinds, so two
-         canvas panels are distinguishable
+         canvas panels are distinguishable. The kind of each
+         instance is in the workspace's panel roster
+         (`panels: { 'pnl-04': 'canvas' }`), so any layout can be
+         drawn for any board, also one never opened. A board's
+         view document keeps only that board's state of each
+         panel (camera, scope, density, collapse), and an
+         instance with no entry there starts from the defaults.
+         Opening a panel adds it to the roster; a per-board
+         override names instances from the same roster.
 
  split(v, 0.22)
  ├── leaf [ Outline ]
@@ -2651,6 +2679,14 @@ longer true.
                                    └──────────────────────────────┘
 ```
 
+**A named entry's key is minted, never taken from its label.** Adding an
+entry mints `e-` and the last 12 hex digits of a fresh UUIDv7, once; a
+relabel never changes it. Two people who add *Reject* to one palette at
+the same moment therefore get two entries, never one key with two
+meanings, the same reason a custom colour's key is `custom-<hex>`. The
+three palettes that ship have fixed keys such as `reject`, defined in
+the build.
+
 Colours are **palette references**, never raw hex on a bucket.
 Recolouring a palette recolours every bucket that uses it at once,
 colours carry meaning, the legend can count them, and "select all red"
@@ -2890,7 +2926,10 @@ It is written on the same debounce as a board and read once at boot,
 before any board. **The workspace key and the index each have their own
 lock**, separate from every board's lock, and each write is
 read-merge-write: read the stored value, merge it entry by entry, then
-write. Workspace entries merge by their stamps; index entries keep, per
+write. Workspace entries merge by their stamps: each tag, palette,
+named layout and binding by its own, and `defaultPalette`, the layout
+with its panel roster, `currentBoard` and `presenceName` each by its
+stamp in the workspace `meta`. Index entries keep, per
 board, the entry with the later `updated`. Two tabs on two boards that
 rename one tag within the same half second therefore both keep their
 edit. The rejected alternative wrote the whole key from memory, and the
@@ -2911,7 +2950,7 @@ palette **key**, never a name, so a rename made anywhere is a library
 edit, and every board that uses the id shows the new name at once. The
 board document's `tags` and `palettes` are a **travelling copy** of
 every definition the board has ever used, removed ones included (as
-`removed: true` under their stamp), rewritten from the library on every
+`removed: true` under their stamp), merged with the library entry by entry, by stamp, on every
 save. So a file or a link opened in a browser without your library still
 shows them, and a tag removed here cannot come back from an older copy
 of the board: the removal travels with it. On open, a definition the
@@ -2922,7 +2961,24 @@ no board-only tag: a second tag store would break the one-owner rule.
 **A DEF operation from a live session is a library edit** in each
 receiving browser, so a peer's rename of a tag shows on your other boards
 that use it. That is the one-owner rule applied live: a tag is one thing
-in your browser. The
+in your browser. **A removal from another browser is the exception, and
+it is the owner's to confirm.** A removal or remap of a tag or a palette
+entry that arrives from another browser, live or in a file, is applied
+to this board's references as stamped edits, so every copy of this board
+converges. Your library keeps the definition, so your other boards keep
+using it, and a toast says: *"Sam removed the tag 'urgent' on this
+board. 2 of your other boards still use it. [ Remove it everywhere ]"*.
+The board's travelling copy keeps the removal under its stamp, and a
+save merges the library's entry with it by stamp rather than overwriting
+it, so the removal still travels. The other choice applies a removal
+from a peer to the whole library, as a rename is: then Sam's dialog
+counts only Sam's browser, and your other boards change with no count
+shown to anyone, so it must at least show you the count in the same
+toast. **Deleting the active palette** of a board, here or by a peer,
+makes that board fall back to `defaultPalette`, written as a stamped
+edit of `activePalette`. Deleting the palette that is `defaultPalette`
+makes the first remaining palette the default. The last palette still
+cannot be deleted. The
 rejected alternative, boards owning their own tags, would make renaming
 *urgent* on one board leave it unchanged on every other.
 
@@ -3220,9 +3276,19 @@ gains rows as things to reclaim appear, and it is never a dead button.
 ```
 
 The comparison reads the **raw stored JSON's version before the loader
-touches it** — the loader normalises the version on the way in, so by
-the time it returns the incoming value is gone. The version exists as
-one exported constant rather than being written in three places.
+touches it**, so a document that this build cannot validate is still
+recognised as newer rather than as broken. The version exists as one
+exported constant rather than being written in three places.
+
+**One rule covers every stored document**: the board, its view document,
+its checkpoints, the workspace and the index. A document with a higher
+version is read only as far as this build understands it, writes to it
+are disarmed, and a bar says so: *"Some of your settings were saved by a
+newer version of the app. This version will not change them."* A
+read-merge-write of the workspace with a higher version is therefore
+never done, so its newer fields are never dropped. A live peer with a
+different format is refused at HELLO with the reason (§10, *What is
+sent*).
 
 **A board with a higher version opens read-only, and autosave is
 disarmed for it.** It has fields this build does not know. Validation
@@ -3235,8 +3301,10 @@ alternative, *Open it anyway* as an editable board, writes the board back
 without the fields it did not understand.
 
 The index carries its own `version` (the index entry in §8.9). Its blast radius is every board
-rather than one, so a mismatch there rebuilds the index by scanning
-board keys rather than offering to discard anything.
+rather than one. An index that cannot be read at version 1 or lower is
+rebuilt by scanning board keys, in memory, and nothing is discarded. An
+index with a higher version is not rebuilt over: it is read only, under
+the rule above, so a newer build's index is never overwritten.
 
 #### A board that cannot be read
 
@@ -4215,8 +4283,11 @@ with one rule, so that a write never runs behind what it has seen:
 This is a hybrid logical clock, reduced to the one property this merge
 needs: **a write made after seeing another write always outranks it,
 whatever the two wall clocks say.** `seen` lives in memory and is rebuilt
-on load from the highest `ts` in the board, so it needs no storage of its
-own. Every stamp in the product comes from STAMP(): fields, definitions,
+on load from the highest `ts` in the workspace and in every document this
+tab has loaded, so it needs no storage of its own. The workspace counts
+because a tag or palette edit is a library edit: after a clock is set
+back, a rename on a board with old stamps must still outrank the
+library's last rename. Every stamp in the product comes from STAMP(): fields, definitions,
 `activePalette`, edges and the characters of the text merge.
 
 ```
@@ -4942,7 +5013,8 @@ selection inside that field, and the panel it is working in.
 ```
  PRESENCE { name, colour,
             selection: [ bucket ids ],      from ui.selection
-            panel:     its kind and its scope bucket, from ui.panels
+            panel:     its kind (the roster) and its scope bucket
+                       (ui.panels)
             editing:   { bucket, field: title | body,
                          caret: <char id>, anchor: <char id> }
                        or absent when nothing is open }
