@@ -336,7 +336,9 @@ The application's contract is with a browser, so it is tested in one.
 
 ```
  MODEL      plain Node, no DOM. create · move · remove · validate ·
-            resolve · sortChildren · settleIds · shape · roots · the
+            resolve · sortChildren · settleIds (new ids for colliding
+            ones on paste and import) · shape (recognise a node, an
+            array of nodes or a board) · roots · the
             clipboard rule · merge · the text merge, fed operations in
             every order. Milliseconds, no browser.
  CONTRACT   a real headless browser. Every window.BT member —
@@ -855,7 +857,7 @@ satisfies the node schema in full — including `tags`, which is required
 of every node — and it holds `[]` there permanently. The schema is not
 narrowed for it, because a second node shape would cost every reader and
 every walk a branch in order to express one refusal. Instead the refusal
-is a rule the verbs enforce: **`tag`, `colour`, `move`, `duplicate` and
+is a rule the verbs enforce: **`tag`, `color`, `move`, `duplicate` and
 `remove` all throw on a root**, and the surfaces never offer them. A
 root carries the field and can never be given a value in it.
 
@@ -3595,8 +3597,8 @@ because each peer edits its own copy.
 
  ⑤ WHAT AN AGENT SEES INSTEAD
     BT.help() for the API, BT.outline() for the tree as indented
-    text, and data-board, data-id, data-short, data-depth and
-    data-layout for structure readable without eval. The same
+    text, and the data-* attributes listed in §11 for structure
+    readable without eval. The same
     document. Neither rendering is a translation of the other.
 ```
 
@@ -3784,7 +3786,7 @@ A disabled control with no reason is a bug report waiting to be filed.
    Sorted <short> by <key>                  [ Undo ]
    Inserted N buckets — M ids regenerated (collision)
    Added N tags from this board to your tags
-   State replaced — N buckets
+   State replaced — N buckets               [ Undo ]
    Closed "<panel>"                         [ Undo ]
    Copied <full uuid>   ·   Cut / Copied <short>
    The bucket you cut was permanently deleted.
@@ -5073,42 +5075,99 @@ rather than living only inside the implementation.
 accepting a full uuid, a unique tail, a unique prefix, or `'root'`,
 `null`, `0` for the primary root. An unresolvable or ambiguous id throws
 `No such node: <arg> (<context>)`. `exists`, `get` and `resolveId` are
-the only id-taking members that never throw. Everything returned is a
-deep copy.
+the only id-taking members that never throw. An `ids` argument takes one
+id or an array, and a verb applied to an array is one undo entry, as the
+same gesture in the interface is. Everything returned is a deep copy.
 
 ```
- IDENTITY   version · ROOT_ID · uuid7() · shortId(id) ·
+ IDENTITY   version · ROOT_ID · VIEWS · uuid7() · shortId(id) ·
             resolveId(id) → id or null · createdAt(id) → Date
- READ       getState() · get · exists · parent · depth · count ·
-            children · descendants(id, from, to) ·
-            ancestors(id, from, to) · path · find(query, {fields}) ·
-            outline(id, maxBody) · stats() · validate() · help()
- WRITE      create({title, body, render, parentId, index}) ·
-            update(id, {title, body, render}) · setTitle · setBody ·
-            remove · unwrap · archive · restore · duplicate ·
-            clear(root) · emptyTrash()
- MOVE       move(id, parentId, index?) → {id, parent, index} ·
-            detach · reorder · sortChildren(id, key, dir)
- ROOTS      roots() · rootOf(id) · trash(id)
- IO         exportNode · importJSON(json, parentId?, index?) ·
-            mergeJSON(json) ·
-            lastImport ·
-            setState · toJSON(pretty?)
- HISTORY    undo() · redo() · cut · copy · paste
- VIEW       select · selected · collapse(id, views) ·
-            expand(id, views) · toggleCollapse(id, views) ·
-            collapseAll · expandAll · isCollapsed(id, view) ·
-            setLayout · getLayout · toggleLayout ·
-            setZoom · zoomBy · pan · resetView · fitView ·
-            focusNode · dropTargetAt(x, y, excludeId?)
- BOARDS     boards() · currentBoard() · openBoard · createBoard ·
-            deleteBoard
- EVENTS     onChange(fn) → unsubscribe. fn receives a kind string:
-            create · update · remove · move · sort · duplicate ·
-            import · merge · setState · clear · layout · select ·
-            history · change. A throwing listener is caught and
+ READ       getState() · get(id) · exists(id) · parent(id) · depth(id) ·
+            count(root = 'main-board-content') · children(id) ·
+            descendants(id, from, to) · ancestors(id, from, to) ·
+            path(id) · resolve(id) → {node, parent, root} ·
+            find(query, {fields}) · outline(id, maxBody) ·
+            stats(root = 'main-board-content') →
+              {buckets, maxDepth, byColor: {key: n}, byTag: {id: n}} ·
+            validate() → {ok, errors: [{code, id?, message}]} · help()
+ WRITE      create({title, body, render, parentId, index}) → id ·
+            update(id, {title, body, tags, render}) · setTitle(id, s) ·
+            setBody(id, s) · color(ids, key | null) · tag(ids, tagId) ·
+            untag(ids, tagId) · setTags(ids, tagIds) ·
+            setText(ids, 'none'|'clamped'|'full') ·
+            setAllText(state)                 the toolbar verb, §9.1 ·
+            tint(ids, on) · remove(ids) · unwrap(id) · archive(ids) ·
+            restore(id, {withChildren = true}) · duplicate(ids) → ids ·
+            clear(root = 'main-board-content') · emptyTrash()
+ MOVE       move(ids, parentId, index?) → [{id, parent, index}] ·
+            reorder(id, index)               within its own parent ·
+            detach(id)          to the end of the primary root's top
+                                level · sortChildren(id, key, dir,
+                                {deep = false})
+ ROOTS      roots() → {main, trash, archive} ids · rootOf(id) → root key
+ IO         exportNode(id) · importJSON(json, parentId?, index?,
+              {onCollision: 'copy' | 'skip'}) → ids ·
+            mergeJSON(json) → {replaced: [...]} ·
+            lastImport → {ids, regenerated, at} or null ·
+            setState(doc) · toJSON(pretty?, {archive, trash})
+ HISTORY    undo() · redo() · cut(ids) · copy(ids) ·
+            paste(parentId?, index?) → ids
+ VIEW       select(ids, {mode: 'replace'|'toggle'|'range'}) ·
+            selected() · collapse(id, views) · expand(id, views) ·
+            toggleCollapse(id, views) · collapseAll · expandAll ·
+            isCollapsed(id, view) · setLayout(ids, 'row'|'column') ·
+            getLayout(id) · toggleLayout(id) · setZoom · zoomBy · pan ·
+            resetView · fitView · scope(id | null, panelId?) ·
+            dropTargetAt(x, y, excludeId?)
+            The camera calls and scope act on the target canvas unless
+            a panelId is given.
+ TAGS       tags() · createTag({label, parent?, color?}) → id ·
+            renameTag(id, label) · reparentTag(id, parent) ·
+            setTagColor(id, hex | null) ·
+            deleteTag(id, {then: 'remove'|'remap', to?,
+                           children: 'promote'|'delete'}) ·
+            tagUsage(id) → {buckets, boards}
+ PALETTES   palettes() · activePalette() · setActivePalette(id) ·
+            createPalette(name) → id · renamePalette(id, name) ·
+            duplicatePalette(id) → id · deletePalette(id) ·
+            addEntry(paletteId, {label, hex, glyph?}) → key ·
+            editEntry(paletteId, key, {label?, hex?, glyph?}) ·
+            deleteEntry(paletteId, key, {then: 'clear'|'remap', to?}) ·
+            colorUsage(key) → {buckets, boards}
+ FILTER     getFilter() · setFilter(query) · clearFilter() ·
+            matches() → ids · selectMatches({add = false})
+ CHECKPOINTS checkpoints() → [{n, name, at, buckets, bytes, cause?}] ·
+            snapshot(name?) → n · renameCheckpoint(n, name) ·
+            restoreCheckpoint(n, {snapshotFirst = true}) ·
+            deleteCheckpoint(n)
+ SHARE      shareLink({collapse, density, filter, scope, camera,
+                       archive, trash}) → {url, bytes, fits} ·
+            exportFile({archive, trash, pretty}) → string
+ LIVE       live.start() → link · live.join(link, {name}) ·
+            live.leave() · live.status() →
+              'off'|'starting'|'joining'|'in'|'relay-down' ·
+            live.peers() → [{name, replicaId, connected}]
+ LAYOUT     panelLayout() · setPanelLayout(tree) ·
+            openPanel(kind, {beside?}) → panelId · closePanel(panelId) ·
+            namedLayouts() · saveLayout(name) · applyLayout(name)
+ BOARDS     boards() · currentBoard() ·
+            openBoard(json | id, {onExisting: 'merge'|'separate'|
+                                  'replace'}) ·
+            createBoard({title = 'Untitled board'}) → id ·
+            renameBoard(id, title) · duplicateBoard(id) → id ·
+            loadDemo() → id · deleteBoard(id)
+ EVENTS     onChange(fn) → unsubscribe. fn receives
+            {kind, ids, source: 'local'|'live'|'merge'|'undo'}.
+            One kind per verb: create · update · remove · cut · unwrap ·
+            archive · restore · move · reorder · sort · duplicate ·
+            import · merge · replace · restoreCheckpoint · setState ·
+            clear · emptyTrash · color · tag · text · tint · layout ·
+            select · undo · redo · board · palette · tagDef · filter ·
+            panelLayout · live. A throwing listener is caught and
             logged so it cannot break a mutation.
- TEST SEAM  saveNow() · settleRaster()
+ TEST SEAM  saveNow() → a promise that resolves after the write ·
+            settleRaster() → a promise that resolves after layout and
+            the clamp pass have run
 ```
 
 **Argument validation throws rather than degrading.** Every call that
@@ -5126,8 +5185,22 @@ made lands inside a folded card and appears to have vanished.
 selection in this browser's view document. `remove` purges nothing: a
 bucket in Trash keeps its folds, so restoring it brings them back. Text
 state needs no purge: it is `render.text` on the node itself.
-`insertAt` clamps rather than validating: out-of-range appends,
-fractions floor.
+Every `index` argument clamps rather than validating: an index out of
+range appends, and a fraction floors.
+
+`setState(doc)` validates `doc`, then applies it as a Replace (§9.8):
+stamped edits, and the buckets `doc` lacks move to Trash. If `doc`'s
+root id differs from the current board, it throws `setState: different
+board, use openBoard`. It is one undo entry. An overwrite with the
+document's old stamps was rejected: every other whole-board write is
+edits, and one exception would break the merge.
+
+**`help()` returns the contract as text**: every member of this section
+with its signature, one line on what it does, what it returns and when it
+throws. It is generated from the same table the members are registered
+from, so it cannot go stale. It ends with the `outline()` format below
+and three short examples: read the tree, move a bucket, merge a file.
+Criterion 4 (§3) is measured against it.
 
 **`outline(id, maxBody)` is the agent's rendering of the tree**, and its
 format is part of the contract rather than a debug convenience. It
@@ -5165,7 +5238,7 @@ beginning with a digit must be quoted in a CSS attribute selector.
 > Elsewhere: the attributes disappear, and the requirement behind them
 > does not — **an agent must be able to read the structure without
 > evaluating anything and without scraping pixels.** On a platform with
-> an accessibility tree, that tree carries the same four facts; on one
+> an accessibility tree, that tree carries the same facts; on one
 > with neither, `outline()` is the whole answer and carries more weight.
 
 `dropTargetAt` answers "what would a drop here do" through the same code
