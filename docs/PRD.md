@@ -1495,6 +1495,8 @@ every card. The child-count badge renders only when the bucket has
 children, so a card with children shows seven header elements and a
 childless bucket shows six.
 
+Picture: [colour chip](ui-mocks/colour-chip/)
+
 An uncoloured card renders an **empty slot of the same width**, so
 titles stay aligned down a column. Emoji are variable width and render
 differently per platform, so the glyph sits in a fixed-width slot,
@@ -1502,6 +1504,8 @@ centred. This is a requirement rather than a styling detail: without it
 alignment breaks and the cause looks like a styling accident.
 
 #### The colour picker
+
+Picture: [colour menu](ui-mocks/colour-menu/)
 
 The chip opens a popover next to the colour dot that was clicked
 (confirmed on the review call 2026-12-15, turn 177). It shows the **meanings of the
@@ -1546,11 +1550,17 @@ from *Not saved yet*. Its colour stays in *Recent colours*
 **An empty colour box shows a `+`.** A meaning with no colour in the shown palette has an empty
 colour box. The box holds a clickable `+`, not a *Pick a colour* button (confirmed on the review call 2026-12-15, turn 229). Clicking it opens the colour picker for that meaning in the shown palette.
 
+Picture: [empty colour box](ui-mocks/empty-colour-box/)
+
 **After Save,** the dialog closes and the board shows the named meanings and the merged buckets. The flow is agreed (confirmed on the review call 2026-12-15, turn 225). The layout of the screen is still to be refined (§12).
+
+Picture: [board after Save](ui-mocks/name-colours-dialog/after-save-board.svg)
 
 **The custom colour dialog** has a picker, a hex field, a preview and
 *Recent colours*, with *Cancel* and *Apply*
 (confirmed on the review call 2026-12-15, turns 177 and 190). The preview is the bucket card.
+
+Picture: [custom colour dialog](ui-mocks/custom-colour-dialog/)
 
 ```
 ┌── Custom colour on bucket: Hotfix ──────── ✕ ──┐
@@ -1610,6 +1620,8 @@ The dialog lists the most-used green first and selects it, and the person may pi
 The dialog ends with *Back* and *Save*. The buckets of every merged try then store the one meaning.
 A named meaning gets its colour in the shown palette only. Other palettes
 show grey for it until someone gives it a colour there (confirmed on the review call 2026-12-15, turn 209).
+
+Picture: [Name colours dialog](ui-mocks/name-colours-dialog/)
 
 ```
 ┌── Name colours ─────────────────────────── ✕ ──┐
@@ -2781,6 +2793,8 @@ It opens from the legend's `✎` and from the colour picker. It has add a meanin
 (confirmed on the review call 2026-12-15, turn 179). The screen has no palette switch.
 Switching is from the *Board palette* button on the board header, with new palette screens (confirmed on the review call 2026-12-15, turn 211).
 
+Picture: [board meanings](ui-mocks/board-meanings/)
+
 ```
 ┌── Board meanings ───────────────────────────── ✕ ──┐
 │  icon   meaning              colour in Working  used │
@@ -2813,6 +2827,8 @@ Others: grey until picked."* It ends with *Cancel* and *Add*
 (confirmed on the review call 2026-12-15, turn 179). Every pop-up on this screen opens next to the
 button that was clicked.
 
+Picture: [add meaning pop-up](ui-mocks/add-meaning-popup/)
+
 **A meaning's id is random, never made from its name or its colour.**
 Adding a meaning mints an id once. A rename or a recolour never changes
 it. Two people who add *Reject* at the same moment get two meanings,
@@ -2832,7 +2848,11 @@ grey, and its row shows an empty cell instead of a swatch. Switching the
 palette recolours the whole board for everyone (confirmed on the review call 2026-12-15, turn 211).
 The person switches from the *Board palette* button on the board header (confirmed on the review call 2026-12-15, turn 211).
 
+Picture: [palette switcher](ui-mocks/palette-switcher/)
+
 **Co-editors see no special screens.** Palettes and tries are shared state. When someone switches the board palette, a notice appears with *Undo*. This is agreed "for now" (confirmed on the review call 2026-12-15, turn 219). Where notices appear and what they say is still open (§12).
+
+Picture: [palette switch notice](ui-mocks/palette-switch-notice/)
 
 **Same colour on two meanings in one palette.** The screen warns with a
 mark on both rows. It never blocks the change
@@ -2844,6 +2864,8 @@ All palettes lose it."* The person picks *Move them to* with a meaning list, or 
 no colour*. The buttons are *Cancel* and *Delete*. The usage count walks every
 root of this board, Trash and Archive included. An unused meaning deletes without
 confirmation.
+
+Picture: [delete meaning pop-up](ui-mocks/delete-meaning-popup/)
 
 **Every action on this screen is one undo step**, and Ctrl+Z covers it
 (confirmed on the review call 2026-12-15, turn 189).
