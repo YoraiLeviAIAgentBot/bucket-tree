@@ -2940,8 +2940,11 @@ memory. It is **per board**, and it does not survive a refresh.
 a save would write to `board.<uuid>`?* If yes it is undoable; if no it
 is not. The test decides, and the table applies it to every verb this
 document defines; a new verb is added to the table by the same test.
-Tag and palette edits made on this board pass the test, because the
-board's travelling copy changes (§9.6, *One owner*). Undoing one writes
+**Every tag and palette edit made while this board is open enters its
+stack**, also an edit of a definition this board has never used. The
+test alone would miss that case, because the travelling copy holds only
+the definitions the board uses (§9.6, *One owner*), so the rule is
+stated rather than derived. Undoing one writes
 the library back with a new stamp, so it reaches every board that uses
 that definition, as the edit did.
 
@@ -3010,7 +3013,8 @@ move back is a new edge with a counter higher than any seen. Undoing a
 create, a paste, a duplicate or an import moves what it made to Trash,
 because every removal is a move (§8.4); redo moves it back. **A bucket
 that now holds someone else's work is skipped**: one that another
-replica has written a field of, or created or moved a bucket into. It
+replica has written a field of, or created or moved a bucket into, since
+this entry was pushed. It
 stays, the toast names it, and the rest of the entry applies. Without
 that rule, Sam's undo of creating *Ideas* would take the five buckets
 Dana had since put under it to Trash. This is one rule, alone or in a
@@ -3026,9 +3030,22 @@ when you join and when you reconnect are not gestures, and they never push
 an entry. **Starting or joining a live session clears the stack**, for the
 reason a board switch does (below): the joining merge can change the board
 under every entry. **An undo reverts a field only if it still holds
-what you wrote**, which means its stamp is still the one your gesture
-made. That holds alone as well as in a session, because a merged file
-can change a field under an entry just as a peer can. So your undo never
+what you wrote**, which means its stamp is still **the one this entry
+installed**. For an edit, that is the stamp your gesture made. That holds
+alone as well as in a session, because a merged file can change a field
+under an entry just as a peer can.
+
+**Undo of a merge** uses the same test with what the merge left. A merge
+must install the file's own stamps to converge, so no field it changed
+carries a stamp of yours. Its entry therefore records, for every field
+and edge it changed, the stamp or rank it left in place and the value it
+replaced, and for every bucket it added, the stamps and edge that
+bucket arrived with. Undo writes the replaced values back as new stamped
+edits where the field still holds the recorded stamp, moves an added
+bucket to Trash unless it has been written or had a bucket moved into it
+since the merge, and names what it skipped. The rejected reading tested
+for "the stamp your gesture made", which a merge never makes, so Ctrl+Z
+after a merge skipped everything. So your undo never
 removes someone else's work. The full rules are in §10, *Undo with
 several people*.
 
@@ -4363,11 +4380,18 @@ lies between two siblings with equal keys, or `before` is not lower than
 sibling, and every later sibling with that same key, to fresh keys
 strictly between `before` and the next strictly greater key (or the
 highest bound). Each re-key is a new edge for that sibling, with the same
-parent and a counter one higher, written by the same gesture and in the
-same undo entry. Then GENERATE runs between `before` and the re-keyed
-sibling. The drop indicator showed the drop as legal, and this keeps it
-legal. A concurrent move of a re-keyed sibling by someone else wins or
-loses by LATER-EDGE like any move, and no bucket is lost either way. The
+parent and **the same counter**, and a new `ts` from STAMP(), written by
+the same gesture and in the same undo entry. Then GENERATE runs between
+`before` and the re-keyed sibling. The drop indicator showed the drop as
+legal, and this keeps it legal. **A re-key never outranks a real move.**
+It beats only the sibling's own edge at that counter, by `ts`. A
+concurrent move of that sibling by someone else raises the counter, so
+it always wins, and the re-key is lost with no effect on anyone's work:
+the new bucket keeps its key, which is still between its neighbours. The
+rejected rule raised the counter on a re-key. Then a re-key and a
+concurrent move had the same counter, the clock decided, and Sam's move
+of the sibling could be undone by Dana's drop next to it, with no notice
+and with Sam's own undo then skipping it. The
 rejected alternative, a replica-unique suffix on every key, prevents
 equal keys but lengthens every key on every board, to fix a case that
 needs two people inserting at one spot at one moment.
@@ -5103,8 +5127,10 @@ alone too, where a merged file plays the part of another person:
                the merges on joining and on reconnecting never push
                an entry (§9.6).
  STILL YOURS?  a field is reverted only if its stamp is still the
-               one this person's gesture wrote. Otherwise it is
-               SKIPPED, and the person is told who changed it.
+               one this entry installed: the stamp this person's
+               gesture wrote, or for a merge the stamp the merge
+               left (§9.6). Otherwise it is SKIPPED, and the person
+               is told who changed it.
  CREATES       undoing a create skips a bucket that now holds
                someone else's work (§9.6), and names it.
  MOVES         a move is undone by a new move back, with a counter
@@ -5125,7 +5151,7 @@ alone too, where a merged file plays the part of another person:
 
 **The test is the stamp, not the value and not the time.** "Is this
 still what I wrote" is answered from the current board alone: the field's
-stamp is still the one my gesture made. Comparing values was rejected: if
+stamp is still the one my entry installed. Comparing values was rejected: if
 Dana sets the same colour after Sam, or changes it and changes it back,
 the value matches, and Sam's undo would overwrite her deliberate edit.
 "Did anybody touch it since" would need a history that the design keeps
