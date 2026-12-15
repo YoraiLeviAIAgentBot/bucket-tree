@@ -448,13 +448,18 @@ break "one replicaId, one writer", which every stamp rule in §10 assumes.
 **`deleted` is how a hard delete survives a merge.** Emptying Trash
 removes the buckets and adds one entry per removed bucket to `deleted`:
 its id, and the rank of the edge it held at that moment (§10,
-LATER-EDGE). Every merge takes the union of both sides' entries. It drops
-a named bucket only if, in the merged board, the bucket still sits in
-Trash on that edge or on a lower-ranked one (§10, *A deletion wins over
-what its emptier had seen*). Without the list, a copy made before the
-empty would bring every emptied bucket back on the next merge. With the
-rank, a bucket that someone moved out of Trash before they saw the empty
-is kept, because that move outranks the entry. The list only grows; its size lands on the share-link budget, as
+LATER-EDGE). Every merge takes the union of both sides' entries and drops
+every bucket the list names, wherever that bucket sits in either copy
+(§10, *A deletion always wins*). Without the list, a copy made before the
+empty, such as a file exported last week, would bring every emptied
+bucket back on the next merge, because in that copy the bucket is not in
+Trash at all. The rank does not decide whether a bucket is dropped. It
+tells the merge notice whether someone had moved the bucket after the
+empty without seeing it, so the notice can say so. **An id in `deleted`
+is never used again**: a paste, an import as copies or a `create` that
+carries such an id gets a new one (settleIds), so a stale clipboard or an
+old file can bring the content back only as new buckets that the person
+chose to add. The list only grows; its size lands on the share-link budget, as
 part of the merge metadata overhead that §7.2 says must be measured.
 
 View state (`ui`: selection, scope, camera, collapse, density, filter) is
@@ -635,9 +640,11 @@ Every removal is a `move`. `emptyTrash` is one of the product's only two
 irreversible actions; deleting a board is the other, and it is
 irreversible for a different reason — it removes the container the undo
 stack and Trash both live in. **Nothing else hard-deletes**: a checkpoint
-restore, a Replace and a merge move buckets to Trash and never write
-`deleted`. Emptying Trash writes one entry per removed bucket to the
-board's `deleted` list (§8.1), so no merge can bring them back.
+restore and a Replace move buckets to Trash and never write `deleted`.
+A merge never moves a bucket to Trash by itself; it only applies the
+edges and the `deleted` entries the two copies already hold. Emptying
+Trash writes one entry per removed bucket to the board's `deleted` list
+(§8.1), so no merge can bring them back.
 
 ```
  BT.remove(id)       move → [trash]              reversible
@@ -3071,8 +3078,13 @@ where it was. A bucket that was in Trash in the checkpoint goes back to
 Trash. Written this way, a restore in a live session reaches every peer
 and they all reach the same board; a copy written over the stored board
 would carry old stamps, and the next merge with any peer would undo the
-restore. Buckets emptied from Trash since the checkpoint stay gone,
-because `deleted` only grows (§8.1). In a live session the dialog adds
+restore. **A restore skips every id in `deleted`**: a bucket that the
+checkpoint holds but that was emptied from Trash since then stays gone,
+and the dialog counts it: *"3 buckets in the checkpoint were permanently
+deleted since then and stay gone."* Writing it back would give it a
+fresh edge under an id that every copy drops (§10, *A deletion always
+wins*), so the restore would show a bucket that the next merge removes.
+Replace and `setState` follow the same rule. In a live session the dialog adds
 one line: *"This changes the board for everyone in the session. Buckets
 others made since then will move to Trash."* The rejected alternative
 removed the newer buckets with a hard delete. Then the snapshot taken
@@ -3522,7 +3534,10 @@ a user choosing it is forking.
 **Replace is written as edits, as a checkpoint restore is** (§9.6): every
 field and edge takes the incoming value as a new stamped edit, and buckets
 the incoming board lacks move to Trash. A bucket already in Trash stays
-there. Replace deletes nothing, and it is one undo entry.
+there. The incoming `deleted` entries are added to yours, and a bucket
+that either list names is skipped and counted, as in a checkpoint restore
+(§9.6). Replace deletes nothing that is not already deleted, and it is
+one undo entry.
 
 **Replace changes only the roots the incoming document carries.** A root
 listed in its `rootsOmitted` (§8.3) is left exactly as it is. So
@@ -4223,22 +4238,35 @@ merged by MERGE-FIELD as one unit. Removing an entry or a tag writes
 `removed: true` under a new stamp rather than dropping it, so a copy that
 still has it cannot bring it back on the next merge.
 
-**A deletion wins over what its emptier had seen.** The merged `deleted`
-is the union of both sides' entries; for one id, the entry with the
-higher `rank` is kept. After edges are merged, a bucket that an entry
-names is dropped from the result if, in the merged board as rendered
-(cycles resolved, below), it sits in the trash root and its edge ranks
-no higher than the entry's `rank`. A bucket whose edge outranks the entry
-was moved by someone who had not seen the empty, for example restored
-from Trash while offline, and it is kept: that move is newer work than
-the delete. The rejected alternative dropped every listed id wherever it
-sat. Then a bucket that Sam restored and rewrote while offline vanished
-when he came back, with no notice. A bucket whose parent was dropped this way, because someone
-moved or created it under a bucket that was emptied from Trash
-meanwhile, is appended to the primary root's top level as in
-RESTORE-PLACE (§8.4), and the merge
-notice below names it. That keeps the property that no bucket is ever
-unreachable.
+**A deletion always wins.** The merged `deleted` is the union of both
+sides' entries; for one id, the entry with the higher `rank` is kept.
+After edges and fields are merged, every bucket that an entry names is
+dropped from the result, wherever it sits: in Trash, outside it, or in
+an old copy that never saw it trashed. The result therefore depends only
+on the union of the entries, so the merge stays commutative, associative
+and idempotent, and the property test in §7.5 covers it.
+
+The cost is named, not silent. A bucket that someone restored from Trash
+or rewrote while offline, before they saw the empty, is dropped too. Its
+edge then outranks the entry's `rank`, and that is how the merge notice
+knows to say so: *"'Review' was restored by Sam before he saw the
+empty, and is now deleted. [ Download it ]"* (*After a merge*, below).
+The download is that copy's last content, so the work can be added back
+as new buckets.
+
+The rejected alternative kept a bucket whose edge outranked the entry, so
+an offline restore survived. It made the result depend on the order in
+which copies meet. Dana empties Trash with X in it, Sam retitles X in
+Trash offline, and Lee restores X offline. Dana's copy merged with Sam's
+drops X and Sam's title; adding Lee's copy brings X back with Lee's older
+title. Sam's copy merged with Lee's keeps Sam's title; adding Dana's
+keeps it. Two orders, two boards, and no copy can tell. The choice
+between the two is the owner's to confirm (*Open questions*, below).
+
+A bucket whose parent was dropped this way, because someone moved or
+created it under a bucket that was emptied meanwhile, has an edge whose
+parent is absent. The render-time repair below places it, and the merge
+notice names it.
 
 **Edges merge as a unit, and they do not use the stamp rule.** A bucket's
 parent and its position among siblings are one fact — moving a bucket to
@@ -4379,12 +4407,14 @@ machinery and merges normally in turn.
  └─────────────────────────────────────────────────────┘
 ```
 
-The notice also names **buckets that were in your Trash and were
-emptied on another copy**: *"3 buckets in your Trash were permanently
-deleted on another copy  [ Download them ]"*. They are gone from your
-copy too, so the notice offers their last content as a file. A deletion
-never reaches a bucket outside Trash (above), so this line never names
-one.
+The notice also names **buckets that were permanently deleted on
+another copy**: *"3 buckets were permanently deleted on another copy.
+1 of them was outside your Trash.  [ Download them ]"*. They are gone
+from your copy too, so the notice offers their last content as a file,
+taken from your side before the merge. The second sentence appears when
+any of them sat outside your Trash, or had an edge that outranks its
+entry (*A deletion always wins*, above), because those are the ones a
+person did not expect to lose.
 
 The notice counts **only what was replaced or removed**, never what was added or
 what merged cleanly — a count that included clean merges would be large,
@@ -4584,7 +4614,7 @@ about the board:
 
 A receiving peer applies each one with MERGE-FIELD or LATER-EDGE, or for
 DELETE by adding the entries to `deleted` and applying the deletion rule
-(*A deletion wins over what its emptier had seen*, above), exactly as if
+(*A deletion always wins*, above), exactly as if
 it had come inside a file. Those rules are order-free and repeat-safe: an
 operation that arrives twice, or after a newer one, changes nothing. The
 result never depends on the order of arrival. But every operation must
@@ -4621,15 +4651,33 @@ channel, because a late presence update is useless (*Presence*, below).
 When a pair link is missing, both peers show *"not connected to Dana"*
 beside her name; her edits still arrive through rule 4.
 
-**A peer cannot hard-delete a bucket that is not in Trash.** The deletion
-rule removes a bucket only where the receiver's merged board has it in
-Trash, on the recorded edge or a lower-ranked one. An entry for a bucket
-outside Trash does nothing on the receiver, and the sender's copy gets
-the bucket back from the next merge. So every hard delete, from any peer
-or any file, passes through Trash first, where every copy can see it and
-anyone can restore it. The rejected alternative applied a DELETE to any
-id it named: one buggy or hostile peer could then remove every bucket on
-every copy, with no Trash step and no undo. **Live editing is the existing merge, run continuously**, over a
+**Trash is the honest path to a hard delete, not a guard.** A correct
+peer names in a DELETE only the buckets in its own Trash, so every hard
+delete from a correct peer passed through Trash first, where every copy
+could see it and anyone could restore it. The merge itself does not
+check this (*A deletion always wins*, above). A buggy or hostile peer
+with the link can send a move to Trash for every bucket and then a
+DELETE that names them all. Signed operations would close that, and they
+are an open question (*Open questions*, below). Until then, one receiver-side check limits
+the damage:
+
+```
+ HELD DELETE  a live DELETE is held, not applied, when it names a
+              bucket that this browser has outside Trash, or a
+              bucket that the same peer moved to Trash less than
+              10 s before. The receiver sees a bar:
+              "Sam's browser asked to permanently delete 40
+              buckets it moved to Trash 2 seconds ago.
+              [ Download them ]  [ Apply ]  [ Leave the session ]"
+              While it is held, this browser applies nothing more
+              from that sender and starts no re-sync, so the hold
+              cannot be undone behind the person's back. Leave the
+              session keeps this copy as it is.
+```
+
+The rejected alternative claimed that the in-Trash condition stopped a
+hostile peer. It did not: the peer only needed to send the move first.
+**Live editing is the existing merge, run continuously**, over a
 delivery layer whose only job is that every operation arrives. One
 rejected alternative was a separate live protocol whose ordering decided
 the result. It would be a second definition of "what the board is" that
@@ -4954,8 +5002,8 @@ any other field.
 
 **Emptying Trash by any peer empties the matching part of every stack.**
 It is sent as one DELETE operation (*What is sent*, above), which removes
-the buckets on every copy where they are still in Trash and adds the
-entries to `deleted`, so no peer and no later merge brings them back. On each peer, entries that name those
+the buckets on every copy and adds the entries to `deleted`, so no peer
+and no later merge brings them back. On each peer, entries that name those
 buckets are dropped, and their owner is told once. This is the rule in
 §9.6, applied to several stacks.
 
@@ -5007,6 +5055,20 @@ overruled while they watch:
                  counter, not by time), so no bucket becomes
                  unreachable. The person whose move was
                  suppressed is told, as for two moves of one bucket.
+```
+
+```
+ EMPTY TRASH     Dana empties Trash while Sam types in a bucket that
+ UNDER A TYPIST  is in Trash. When Sam's browser applies the DELETE,
+                 it first copies what it is about to remove, then
+                 closes Sam's open field and shows a bar: "Dana
+                 emptied Trash; 'Review' was deleted. Your last
+                 edits are in the download. [ Download it ]". The
+                 characters Sam typed after that moment name a bucket
+                 that no copy has; they are dropped with the field
+                 and counted, not buffered. Every receiver of the
+                 DELETE gets the same offer for what it removed, so
+                 nobody loses a copy without being told.
 ```
 
 Toasts from one remote gesture are combined: a person who moved six
@@ -5098,6 +5160,10 @@ one with a new link. Names are typed by each person and are not checked.
   holds a full copy.
 - **Taking access back** from one person without ending the session for
   everyone.
+- **Signed operations.** Whether each peer signs its operations, so that
+  a receiver can refuse a hard delete or a flood of moves that no person
+  made. Until then a hostile peer with the link can empty a board on
+  every copy, and the held-delete check above only slows it down.
 - **Networks where a direct connection fails.** A TURN relay would carry
   the encrypted channel through a server. The server could not read it,
   but it would still carry the board. Whether that is acceptable under §6
@@ -5109,6 +5175,19 @@ one with a new link. Names are typed by each person and are not checked.
 - **Who runs the relay,** and how a team can point the page at its own.
 - **Agents in a session.** Whether an agent driving `window.BT` in its own
   browser joins as a peer with its own presence.
+- **A delete against an offline restore (owner to confirm).** This
+  document takes *a delete always wins* (above): every id in `deleted`
+  is dropped wherever it sits, the merge is associative, and an offline
+  restore loses with the *[ Download them ]* notice. The other choice
+  keeps an offline restore. Its rule would be: in the edge merge, a
+  `deleted` entry counts as one more edge `(parent = trash, rank)`; the
+  bucket is dropped when that edge wins LATER-EDGE against every real
+  edge, wherever the real edge sits, and kept when a real edge outranks
+  it. That still stops an old copy from bringing an emptied bucket back,
+  but three copies merged in two orders can give two boards. The
+  property test would then leave that case out, and a merge would raise
+  a notice when a restored bucket comes back without fields that were
+  merged into it earlier.
 
 ---
 
@@ -5236,7 +5315,8 @@ Every `index` argument clamps rather than validating: an index out of
 range appends, and a fraction floors.
 
 `setState(doc)` validates `doc`, then applies it as a Replace (§9.8):
-stamped edits, and the buckets `doc` lacks move to Trash. If `doc`'s
+stamped edits, the buckets `doc` lacks move to Trash, and an id in
+either `deleted` list is skipped and counted. If `doc`'s
 root id differs from the current board, it throws `setState: different
 board, use openBoard`. It is one undo entry. An overwrite with the
 document's old stamps was rejected: every other whole-board write is
